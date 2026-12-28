@@ -1,4 +1,5 @@
-"""Gera assets/player.bin a partir do corpo CC0 do MakeHuman (malha, ossos e pesos)."""
+"""Gera assets/player.bin: corpo CC0 do MakeHuman com esqueleto, chuteiras, cabelo e animações.
+Chute: captura de movimento 11_01 de mocap.cs.cmu.edu (NSF EIA-0196217)."""
 import json, struct, numpy as np, os
 H = os.path.dirname(os.path.abspath(__file__))
 V, F, E, g = [], [], [], None
@@ -85,23 +86,17 @@ def pose(dirs, spin={}):
         idx = np.nonzero(w[:,k])[0]; R,t = G[b]
         out[idx] += w[idx,k,None]*(V[idx]@R.T+t)
     return out
-def limbs(al, fl, ar, fr, ll, sl, lr, sr):
-    return {'upperarm01.L':al,'lowerarm01.L':fl,'upperarm01.R':ar,'lowerarm01.R':fr,
-            'upperleg01.L':ll,'lowerleg01.L':sl,'upperleg01.R':lr,'lowerleg01.R':sr}
-def lean(d): return {'spine03':((1,0,0),d*0.6),'spine05':((1,0,0),d*0.4),'neck01':((1,0,0),-d*0.5)}
-POSES = [
- ('idle',  limbs((.28,-1,0),(.15,-1,.1),(-.28,-1,0),(-.15,-1,.1),(.14,-1,0),(.06,-1,0),(-.14,-1,0),(-.06,-1,0)), {}),
- ('ready', limbs((.8,-.55,.15),(.55,-.2,.75),(-.8,-.55,.15),(-.55,-.2,.75),(.45,-.8,.45),(.02,-.85,-.5),(-.45,-.8,.45),(-.02,-.85,-.5)), lean(22)),
- ('dive',  limbs((.3,1,.15),(.12,1,.2),(-.5,.85,.15),(-.15,1,.2),(.12,-1,0),(.1,-1,-.25),(-.4,-.85,.25),(-.15,-.8,-.6)), lean(-6)),
- ('run_a', limbs((.3,-.8,-.55),(.1,-.3,-.3),(-.3,-.75,.6),(-.1,.2,1),(.08,-.75,.65),(0,-1,-.15),(-.08,-.85,-.5),(0,-.35,-1)), lean(12)),
- ('run_b', limbs((.3,-.75,.6),(.1,.2,1),(-.3,-.8,-.55),(-.1,-.3,-.3),(.08,-.85,-.5),(0,-.35,-1),(-.08,-.75,.65),(0,-1,-.15)), lean(12)),
- ('back',  limbs((.9,-.2,.35),(.8,.1,.55),(-.6,-.5,-.6),(-.5,-.4,-.7),(.1,-1,.18),(0,-1,-.2),(-.1,-.65,-.75),(0,.15,-1)), lean(14)),
- ('kick',  limbs((.9,-.35,-.2),(.7,-.2,.4),(-.7,-.5,-.5),(-.6,-.5,-.6),(.12,-1,-.12),(0,-1,-.2),(.1,-.55,.83),(.08,-.35,.94)), lean(-8)),
-]
 body = sorted({i for t in body_tris for i in t})
 tris = np.array(body_tris + eye_tris)
 NBODY = len(body_tris)
-rest = pose(POSES[0][1])
+spin = {}
+for side in 'LR':
+    across = head['finger5-1.'+side]-head['finger2-1.'+side]; d = tail['finger3-3.'+side]-head['finger3-1.'+side]
+    thumb = tail['finger1-3.'+side]-head['finger3-1.'+side]
+    if np.cross(across, d)@thumb < 0: across = -across
+    for f in '2345':
+        for k,deg in (('1',18),('2',30),('3',22)): spin[f'finger{f}-{k}.{side}'] = (across, deg)
+rest = pose({}, spin)
 dom = [names[k].split('.')[0] for k in w.argmax(1)]
 hy = tail['head'][1]; chin = head['head'][1]
 eyeY = (head['eye.L'][1]); zmid = head['head'][2]
@@ -128,43 +123,131 @@ def normals(P):
     return n/np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9)
 vm = {m: np.unique(tris[tm==m]) for m in range(9)}
 scale = 1.82/(rest[body,1].max()-rest[body,1].min()); floor = rest[body,1].min()
-data = []
 sets = {m:set(vm[m].tolist()) for m in range(9)}
 def smoothstep(a,b,x): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
 eye = head['eye.L']
 y = V[:,1]; infl = np.zeros(len(V)); ITER = np.zeros(len(V),int)
+collar = lambda i: head['neck01'][1]-.05-(.25*smoothstep(.6,0,abs(V[i,0])) if V[i,2]>0 else 0)
 for i in body:
-    if i in sets[4]: infl[i], ITER[i] = .13, 30
+    if i in sets[4]: infl[i], ITER[i] = 0, 0
+    elif (i in sets[1] or i in sets[0]) and y[i] > collar(i)-.9 and y[i] < collar(i)+.5: infl[i], ITER[i] = .15*smoothstep(collar(i)+.08,collar(i)-.10,y[i]), 5
     elif i in sets[1]:
-        if y[i] > waist: infl[i], ITER[i] = .14, 16
-        elif y[i] > hem-0.3: infl[i], ITER[i] = .2*smoothstep(hem-0.3,hem+0.2,y[i]), 34
+        if y[i] > waist: infl[i], ITER[i] = .15+.1*smoothstep(waist+1.2,waist,y[i]), 16
+        elif y[i] > hem-0.12: infl[i], ITER[i] = (.34-.16*smoothstep(hem,waist,y[i]))*smoothstep(hem-0.12,hem+0.02,y[i]), 34
         elif y[i] < sock: infl[i], ITER[i] = .04, 4
-    elif i in sets[7] and y[i] > sleeve-0.2: infl[i], ITER[i] = .1*smoothstep(sleeve-0.2,sleeve+0.2,y[i]), 6
+    elif i in sets[7] and y[i] > sleeve-0.2: infl[i], ITER[i] = .17*smoothstep(sleeve-0.12,sleeve+0.03,y[i]), 8
     elif i in sets[0] and (y[i] > eye[1]+0.6 or (V[i,2] < head['head'][2]-0.1 and y[i] > eye[1]-0.3)): infl[i], ITER[i] = .09, 2
-for name, limb, spin in POSES:
-    P = pose(limb, spin); n0 = normals(P)
-    for it in range(int(ITER.max())):
-        new = P.copy()
-        for i in np.nonzero(ITER>it)[0]: new[i] = P[i]*0.5 + P[list(nb[i])].mean(0)*0.5
-        P = new
-    N = normals(P)
-    fl = P[body,1].min() if name!='dive' else floor
-    surf = []
-    for m in range(9):
-        Q = (P[vm[m]] + N[vm[m]]*infl[vm[m],None] - [0,fl,0])*scale
-        surf.append((Q, N[vm[m]]))
-    data.append(surf)
+P = rest.copy()
+for it in range(int(ITER.max())):
+    q = P.copy()
+    for i in np.nonzero(ITER>it)[0]: q[i] = P[i]*0.5 + P[list(nb[i])].mean(0)*0.5
+    P = q
+N = normals(P)
+P = P + N*infl[:,None]; N = normals(P)
+M = lambda p: (np.asarray(p)-[0,floor,0])*scale      # unidades do MakeHuman -> metros
+
+# ---------- esqueleto reduzido ----------
+KEEP = ['root','spine05','spine03','spine02','spine01','neck01','head']
+for sd in 'LR': KEEP += [x+'.'+sd for x in ('clavicle','upperarm01','lowerarm01','wrist','upperleg01','lowerleg01','foot','toe2-1')]
+def kept(b):
+    if b.startswith('toe'): return 'toe2-1.'+b[-1]
+    while b not in KEEP: b = B[b]['parent']
+    return b
+bones = sorted(KEEP, key=order.index); bi = {b:i for i,b in enumerate(bones)}
+parent = [bi[kept(B[b]['parent'])] if B[b]['parent'] else -1 for b in bones]
+for sd in 'LR': parent[bi['toe2-1.'+sd]] = bi['foot.'+sd]
+J0 = np.array([M(head[b]) for b in bones])
+W = np.zeros((len(V), len(bones)))
+for k,b in enumerate(names): W[:,bi[kept(b)]] += w[:,k]
+for m in (8,): W[vm[m]] = 0; W[vm[m], bi['head']] = 1
+def top4(W):
+    I = np.argsort(-W,1)[:,:4]; X = np.take_along_axis(W,I,1); return I, X/np.maximum(X.sum(1,keepdims=True),1e-9)
+
+# ---------- superfícies ----------
+surfaces = []   # (parte, pos, normal, uv, uv2, pesos, triângulos)
+def tri_normals(p, t):
+    n = np.zeros_like(p); fn = np.cross(p[t[:,1]]-p[t[:,0]], p[t[:,2]]-p[t[:,0]])
+    for k in range(3): np.add.at(n, t[:,k], fn)
+    return n/np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9)
+for m in range(9):
+    idx = vm[m]
+    if not len(idx): continue
+    rm = np.zeros(len(V),int); rm[idx] = np.arange(len(idx))
+    surfaces.append((m, M(P[idx]), N[idx], V[idx][:,:2], np.c_[V[idx][:,2],np.zeros(len(idx))], W[idx], rm[tris[tm==m]]))
+
+# cabelo em camadas (shells): UV2.y = altura do fio
+hair = np.array([t for t,mm in zip(tris,tm) if mm==0 and all((V[i,1] > eyeY+0.56-0.08*abs(V[i,0])) or (V[i,2] < zmid-0.05 and V[i,1] > eyeY-0.33) for i in t)])
+hi = np.unique(hair); rm = np.zeros(len(V),int); rm[hi] = np.arange(len(hi)); LAY = 12
+hp=[];hn=[];hu=[];h2=[];hw=[];ht=[]
+for l in range(1,LAY+1):
+    ht.append(rm[hair]+len(hp)*len(hi)); hp.append(M(P[hi])); hn.append(N[hi]); hu.append(V[hi][:,:2]); h2.append(np.c_[V[hi][:,2], np.full(len(hi), l/LAY)]); hw.append(W[hi])
+surfaces.append((5,*map(np.vstack,(hp,hn,hu,h2,hw)),np.vstack(ht)))
+
+# chuteiras: casco em anéis em volta do pé, solado e travas. UV=(lado,altura) UV2=(comprimento,1=solado)
+def boot(sd):
+    fb = {bi['foot.'+sd], bi['toe2-1.'+sd]}
+    ids = [i for i in body if W[i].argmax() in fb]; q = M(P[ids])
+    d = M(tail['toe2-3.'+sd])-M(head['foot.'+sd]); d[1]=0; d/=np.linalg.norm(d); sx = np.array([d[2],0,-d[0]])
+    a = q@d; c = q@sx; hgt = q[:,1]; a0,a1 = a.min()-.008, a.max()+.014
+    S = np.linspace(0,1,26); prof=[]
+    for s in S:
+        at = a0+(a1-a0)*s; k = np.abs(a-at) < .022
+        prof.append((c[k].min(), c[k].max(), min(hgt[k].max(), .098)))
+    prof = np.array(prof)
+    for _ in range(3): prof[1:-1] = prof[:-2]*.25+prof[1:-1]*.5+prof[2:]*.25
+    pos=[];uv=[];uv2=[];T=[];RN=28
+    def ring(s, lo, hi, y0, y1, sole):
+        mid,hw_ = (lo+hi)/2,(hi-lo)/2
+        for j in range(RN):
+            t = 2*np.pi*j/RN; cx = np.sign(np.cos(t))*abs(np.cos(t))**.75; cy = np.sign(np.sin(t))*abs(np.sin(t))**(.85 if np.sin(t)>0 else .45)
+            pos.append(d*(a0+(a1-a0)*s)+sx*(mid+hw_*cx)+[0,(y0+y1)/2+(y1-y0)/2*cy,0]); uv.append((cx,(cy+1)/2)); uv2.append((s,sole))
+    def loft(rows, sole):
+        base0 = len(pos)
+        for r in rows: ring(*r, sole)
+        for i in range(len(rows)-1):
+            for j in range(RN):
+                A=base0+i*RN+j; Bq=base0+i*RN+(j+1)%RN; T.extend([(A,A+RN,Bq),(Bq,A+RN,Bq+RN)])
+    def close(s): return np.sqrt(max(0,1-max(0,(.09-s)/.09)**2))*np.sqrt(max(0,1-max(0,(s-.80)/.20)**2.4))
+    rows=[];sole=[]
+    for s,(lo,hi,tp) in zip(S,prof):
+        k = max(close(s),.02); mid=(lo+hi)/2; hw_=((hi-lo)/2+.006)*k; toph=.012+(tp+.004-.012)*(.35+.65*k if k>.02 else .02)
+        rows.append((s,mid-hw_,mid+hw_,.006,toph)); sole.append((s,mid-hw_*1.03-.001,mid+hw_*1.03+.001,-.002,.012))
+    loft(rows,0); loft(sole,1)
+    for s,x in ((.08,-.5),(.08,.5),(.2,-.55),(.2,.55),(.58,-.7),(.58,.7),(.72,-.72),(.72,.72),(.82,-.35),(.82,.35),(.68,0)):
+        i=int(round(s*25)); lo,hi,_=prof[i]; o=d*(a0+(a1-a0)*s)+sx*((lo+hi)/2+(hi-lo)/2*x); b0=len(pos)
+        for y,r in ((.0,.007),(-.013,.0045)):
+            for j in range(6): t=j*np.pi/3; pos.append(o+d*np.cos(t)*r+sx*np.sin(t)*r+[0,y,0]); uv.append((0,0)); uv2.append((s,1))
+        pos.append(o+[0,-.013,0]); uv.append((0,0)); uv2.append((s,1))
+        for j in range(6):
+            A=b0+j;Bq=b0+(j+1)%6; T.extend([(A,A+6,Bq),(Bq,A+6,Bq+6),(A+6,b0+12,Bq+6)])
+    pos=np.array(pos,float); T=np.array(T); n=tri_normals(pos,T)
+    ctr=pos.mean(0)
+    if ((pos-ctr)*n).sum() < 0: T=T[:,[0,2,1]]; n=-n
+    ww=np.zeros((len(pos),len(bones))); f=np.array(uv2)[:,0]
+    tw=smoothstep(.66,.8,f); ww[:,bi['toe2-1.'+sd]]=tw; ww[:,bi['foot.'+sd]]=1-tw
+    return pos,n,np.array(uv),np.array(uv2),ww,T
+L_,R_ = boot('L'),boot('R')
+surfaces.append((9,*[np.vstack([x,y]) for x,y in zip(L_[:5],R_[:5])],np.vstack([L_[5],R_[5]+len(L_[0])])))
+
+# ---------- animações ----------
+import sys; sys.path.insert(0,H)
+import bvh
+from anim import build
+clips = build(dict(bones=bones,bi=bi,parent=parent,J0=J0,bvh=bvh,H=H,align=align,rot=rot,
+    toe={sd:M(tail['toe2-3.'+sd]) for sd in 'LR'}))
+def s_(f,x): b=x.encode(); f.write(struct.pack('<I',len(b))+b)
 with open(H+'/../assets/player.bin','wb') as f:
-    used = [m for m in range(9) if len(vm[m])]
-    f.write(struct.pack('<II', len(POSES), len(used)))
-    for m in used:
-        idx = vm[m]; remap = {v:i for i,v in enumerate(idx)}
-        I = np.array([[remap[a],remap[c],remap[b]] for a,b,c in tris[tm==m]], dtype='<i4')
-        f.write(struct.pack('<III', m, len(idx), I.size)); f.write(I.tobytes())
-        f.write(V[idx][:,:2].astype('<f4').tobytes()); f.write(np.c_[V[idx][:,2], np.zeros(len(idx))].astype('<f4').tobytes())
-        for p in range(len(POSES)):
-            f.write(data[p][m][0].astype('<f4').tobytes()); f.write(data[p][m][1].astype('<f4').tobytes())
-print([len(vm[m]) for m in range(9)])
+    f.write(struct.pack('<III', 3, len(bones), len(surfaces)))
+    for b,p,j in zip(bones,parent,J0): s_(f,b); f.write(struct.pack('<i3f',p,*j))
+    for m,p,n,u,u2,ww,t in surfaces:
+        I,X = top4(ww); t=np.asarray(t)[:,[0,2,1]]
+        f.write(struct.pack('<III', m, len(p), t.size))
+        for arr,dt in ((t,'<i4'),(p,'<f4'),(n,'<f4'),(u,'<f4'),(u2,'<f4'),(I,'<i4'),(X,'<f4')): f.write(np.ascontiguousarray(arr).astype(dt).tobytes())
+    f.write(struct.pack('<I',len(clips)))
+    for c in clips:
+        s_(f,c['name']); f.write(struct.pack('<If4f',len(c['root']),c['fps'],c.get('event',0),*c.get('point',(0,0,0))))
+        f.write(c['root'].astype('<f4').tobytes()); f.write(c['quat'].astype('<f4').tobytes())
+print([(m,len(p),len(t)) for m,p,n,u,u2,ww,t in surfaces]); print([(c['name'],len(c['root']),c.get('event')) for c in clips])
 
 eye = head['eye.L']
 def c(n, v): return f"const float {n} = {v:.4f};\n"

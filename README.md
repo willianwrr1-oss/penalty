@@ -20,5 +20,7 @@ Mude `NAME` e `NOTES` em `scripts/version.gd` e envie. O app avisa em "Atualizar
 `signing/release.jks` (alias `penaltipro`) precisa ser sempre a mesma, senão a atualização não instala por cima.
 Em repositório público ela fica visível a qualquer pessoa.
 
-## Modelo dos atletas
-Gerado por `tools/make_players.py` a partir da malha base do MakeHuman (CC0).
+## Atletas e movimentos
+`tools/make_players.py` gera `assets/player.bin` a partir da malha base do MakeHuman (CC0).
+O chute vem de captura de movimento: The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217. Conversão BVH de Bruce Hahne.

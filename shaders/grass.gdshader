@@ -8,9 +8,12 @@ float seg(vec2 p, vec2 a, vec2 b){ vec2 pa=p-a, ba=b-a; return length(pa-ba*clam
 void fragment(){
  vec2 p=wp.xz;
  float stripe=step(0.5,fract(p.y/5.0));
- vec3 c=mix(vec3(0.045,0.17,0.022),vec3(0.07,0.235,0.032),stripe);
- float fine=n(p*55.0), mid=n(p*7.0), big=n(p*0.6);
+ vec3 c=mix(vec3(0.034,0.098,0.018),vec3(0.052,0.135,0.026),stripe);
+ float fine=n(p*vec2(70.0,38.0))*0.6+n(p*170.0)*0.4, mid=n(p*7.0), big=n(p*0.6);
  c*=0.68+fine*0.42+mid*0.2+big*0.18;
+ // desgaste em volta da marca e na pequena área
+ float wear=smoothstep(1.3,0.1,length((p-vec2(0,11.2))*vec2(1.0,0.8))+n(p*3.0)*0.7)+0.7*smoothstep(1.6,0.2,length((p-vec2(0,0.4))*vec2(0.45,1.2))+n(p*2.5)*0.8);
+ c=mix(c,vec3(0.085,0.082,0.035)*(0.6+fine*0.7),clamp(wear,0.0,1.0)*0.55);
  float d=seg(p,vec2(-34,0),vec2(34,0));
  d=min(d,seg(p,vec2(-20.16,0),vec2(-20.16,16.5))); d=min(d,seg(p,vec2(20.16,0),vec2(20.16,16.5)));
  d=min(d,seg(p,vec2(-20.16,16.5),vec2(20.16,16.5)));
@@ -20,5 +23,5 @@ void fragment(){
  float line=1.0-smoothstep(0.055,0.07,d);
  line=max(line,1.0-smoothstep(0.11,0.125,length(p-vec2(0,11))));
  c=mix(c,vec3(0.72)*(0.8+fine*0.3),line);
- ALBEDO=c; ROUGHNESS=0.88; SPECULAR=0.2;
+ ALBEDO=c; ROUGHNESS=0.92; SPECULAR=0.12;
 }

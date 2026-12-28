@@ -4,9 +4,11 @@ var net_mats: Array[ShaderMaterial] = []
 var sun := DirectionalLight3D.new()
 var blades := MultiMeshInstance3D.new()
 var rain := CPUParticles3D.new()
+var turf := CPUParticles3D.new()
+var crowd_mat := ShaderMaterial.new()
 
 func _ready() -> void:
-	_environment(); _pitch(); _goal(); _stands(); _boards(); _towers(); _blades(); _rain()
+	_environment(); _pitch(); _goal(); _stands(); _boards(); _towers(); _blades(); _rain(); _turf()
 
 func mat(color: Color, rough := 0.7, emit := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -35,8 +37,9 @@ func _environment() -> void:
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.45,0.52,0.7); e.ambient_light_energy = 0.45
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
-	e.tonemap_exposure = 0.88
-	e.glow_enabled = true; e.glow_intensity = 0.7; e.glow_bloom = 0.04; e.glow_hdr_threshold = 1.1
+	e.tonemap_exposure = 0.95
+	e.adjustment_enabled = true; e.adjustment_contrast = 1.07; e.adjustment_saturation = 0.96
+	e.glow_enabled = true; e.glow_intensity = 0.5; e.glow_bloom = 0.04; e.glow_hdr_threshold = 1.1
 	e.fog_enabled = true; e.fog_light_color = Color(0.11,0.15,0.27); e.fog_density = 0.004; e.fog_sky_affect = 0.2
 	var we := WorldEnvironment.new(); we.environment = e; add_child(we)
 	sun.rotation_degrees = Vector3(-52, 32, 0); sun.light_energy = 1.35
@@ -45,6 +48,11 @@ func _environment() -> void:
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-35,-130,0); fill.light_energy = 0.55; fill.light_color = Color(0.7,0.8,1.0)
 	add_child(fill)
+	# contraluz dos refletores atrás do gol: recorta os atletas do fundo
+	var rim := DirectionalLight3D.new()
+	rim.rotation_degrees = Vector3(-28, 168, 0); rim.light_energy = 0.9; rim.light_color = Color(0.85,0.92,1.0)
+	add_child(rim)
+	for l in [sun, fill, rim]: l.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 
 func _pitch() -> void:
 	var p := PlaneMesh.new(); p.size = Vector2(140,100)
@@ -94,15 +102,28 @@ func _multi(mesh: Mesh, xforms: Array, colors: Array, m: Material) -> MultiMeshI
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi); return mi
 
+## torcedor de poucos polígonos. UV.y: 0 camisa, 1 pele, 2 cabelo, 3 braço
+func _person() -> ArrayMesh:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var tube := func(rows: Array, part: float, seg: int):
+		for i in rows.size() - 1:
+			for j in seg:
+				var pts: Array = []
+				for q in [[i,j],[i+1,j],[i+1,j+1],[i,j],[i+1,j+1],[i,j+1]]:
+					var r: Array = rows[q[0]]; var a: float = TAU * q[1] / seg
+					pts.append([r[0] + Vector3(cos(a)*r[1], 0, sin(a)*r[2]), Vector3(cos(a), 0.25, sin(a)).normalized()])
+				for q in pts:
+					st.set_uv(Vector2(0, part)); st.set_normal(q[1]); st.add_vertex(q[0])
+	tube.call([[Vector3(0,-0.42,0),0.19,0.13],[Vector3(0,0.05,0),0.20,0.13],[Vector3(0,0.26,0),0.23,0.12],[Vector3(0,0.36,0),0.07,0.06]], 0.0, 6)
+	tube.call([[Vector3(0,0.34,0),0.05,0.05],[Vector3(0,0.42,0.01),0.085,0.09],[Vector3(0,0.52,0.01),0.095,0.10],[Vector3(0,0.56,0),0.09,0.10]], 1.0, 6)
+	tube.call([[Vector3(0,0.53,-0.01),0.10,0.11],[Vector3(0,0.61,-0.01),0.07,0.08],[Vector3(0,0.63,-0.01),0.0,0.0]], 2.0, 6)
+	for sx in [-1.0, 1.0]:
+		tube.call([[Vector3(sx*0.22,0.27,0),0.05,0.05],[Vector3(sx*0.27,0.0,0.03),0.045,0.045],[Vector3(sx*0.20,-0.16,0.16),0.035,0.035]], 3.0, 4)
+	return st.commit()
+
 func _stands() -> void:
 	var rng := RandomNumberGenerator.new(); rng.seed = 7
-	var body := CapsuleMesh.new(); body.radius = 0.23; body.height = 0.85
-	body.radial_segments = 8; body.rings = 2
-	var head := SphereMesh.new(); head.radius = 0.14; head.height = 0.3
-	head.radial_segments = 8; head.rings = 4
-	var cm := mat(Color.WHITE, 0.9); cm.vertex_color_use_as_albedo = true
-	cm.emission_enabled = true; cm.emission = Color(0.012,0.014,0.022)
-	var bt: Array = []; var bc: Array = []; var ht: Array = []; var hc: Array = []
+	var bt: Array = []; var bc: Array = []
 	var shirts := [Color("c9a227"),Color("1d4f91"),Color("a8322a"),Color("d8dbe2"),Color("20242c"),Color("2c6e49")]
 	var concrete := mat(Color(0.09,0.1,0.13), 0.95)
 	for side in [0,1,2]:
@@ -121,12 +142,22 @@ func _stands() -> void:
 				var p := Vector3(x,y,-depth)
 				if side > 0: p = Vector3((-1.0 if side == 1 else 1.0)*(depth+20.0), y, x)
 				p += Vector3(rng.randf_range(-0.07,0.07), rng.randf_range(-0.05,0.12), 0)
-				bt.append(Transform3D(Basis(), p)); bc.append(shirts[rng.randi()%shirts.size()]*rng.randf_range(0.12,0.6))
-				ht.append(Transform3D(Basis(), p+Vector3(0,0.55,0))); hc.append(Color(0.5,0.32,0.22)*rng.randf_range(0.2,0.7))
-	_multi(body,bt,bc,cm); _multi(head,ht,hc,cm)
+				bt.append(Transform3D(Basis(Vector3.UP, [0.0, PI/2, -PI/2][side] + rng.randf_range(-0.3,0.3)), p)); bc.append(shirts[rng.randi()%shirts.size()]*rng.randf_range(0.08,0.40))
+	crowd_mat.shader = load("res://shaders/crowd.gdshader")
+	_multi(_person(), bt, bc, crowd_mat)
 	put(box(Vector3(70,1.4,0.3)), concrete, Vector3(0,0.3,-7.6))
 	put(box(Vector3(74,0.5,8)), mat(Color(0.05,0.06,0.09),0.6), Vector3(0,15.2,-27))
-	put(box(Vector3(74,0.12,0.12)), mat(Color(0.7,0.8,1.0),0.5,2.0), Vector3(0,14.9,-23))
+	put(box(Vector3(74,0.10,0.10)), mat(Color(0.7,0.8,1.0),0.5,1.2), Vector3(0,14.9,-23))
+	# treliça e bancos de refletores na borda da cobertura
+	var steel := mat(Color(0.16,0.18,0.23), 0.5)
+	for i in 25:
+		_strut(Vector3((i-12)*3.0,14.9,-23), Vector3((i-12)*3.0+1.5,16.6,-24.5), steel)
+		_strut(Vector3((i-12)*3.0+1.5,16.6,-24.5), Vector3((i-12)*3.0+3.0,14.9,-23), steel)
+	put(box(Vector3(74,0.12,0.12)), steel, Vector3(0,16.6,-24.5))
+	var led := mat(Color(1.0,0.97,0.9), 0.3, 5.0)
+	for i in 9:
+		for j in 6:
+			put(box(Vector3(0.42,0.34,0.1)), led, Vector3((i-4)*7.0+(j-2.5)*0.55, 15.5, -22.9))
 
 func _boards() -> void:
 	var cols := [Color(0.015,0.05,0.17), Color(0.55,0.34,0.01), Color(0.015,0.05,0.17)]
@@ -137,9 +168,32 @@ func _boards() -> void:
 		var l := Label3D.new(); l.text = texts[i]; l.font_size = 96; l.pixel_size = 0.0062
 		l.position = Vector3(x,0.48,-5.1); l.outline_size = 0; add_child(l)
 
+func _strut(a: Vector3, b: Vector3, m: Material) -> void:
+	var c := CylinderMesh.new(); c.top_radius = 0.05; c.bottom_radius = 0.05; c.height = a.distance_to(b); c.radial_segments = 5
+	var mi := put(c, m, (a+b)/2.0)
+	mi.basis = Basis(Quaternion(Vector3.UP, (b-a).normalized()))
+
+## tufos de grama que voam na batida
+func _turf() -> void:
+	var q := QuadMesh.new(); q.size = Vector2(0.012,0.035)
+	var m := mat(Color(0.10,0.20,0.04), 0.9); m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	q.material = m; turf.mesh = q; turf.amount = 46; turf.lifetime = 0.9; turf.one_shot = true; turf.explosiveness = 0.95
+	turf.direction = Vector3(0,0.8,-1); turf.spread = 32.0
+	turf.initial_velocity_min = 1.0; turf.initial_velocity_max = 3.6
+	turf.angular_velocity_min = -400.0; turf.angular_velocity_max = 400.0; turf.angle_max = 180.0
+	turf.position = Vector3(0,0.03,11.05); turf.emitting = false; add_child(turf)
+
+func divot() -> void: turf.restart()
+
+func cheer() -> void:
+	var tw := create_tween()
+	tw.tween_method(func(v): crowd_mat.set_shader_parameter("joy", v), 0.0, 1.0, 0.35)
+	tw.tween_interval(2.0)
+	tw.tween_method(func(v): crowd_mat.set_shader_parameter("joy", v), 1.0, 0.0, 1.2)
+
 func _towers() -> void:
 	var pole := mat(Color(0.12,0.13,0.16), 0.5)
-	var lamp := mat(Color(1.0,0.97,0.9), 0.3, 6.0)
+	var lamp := mat(Color(1.0,0.97,0.9), 0.3, 3.0)
 	for x in [-23.0, 23.0]:
 		_post(Vector3(x,0,-26), Vector3(x,19,-26), 0.3, pole)
 		for i in 5:
