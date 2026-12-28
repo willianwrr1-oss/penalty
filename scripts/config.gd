@@ -4,7 +4,8 @@ const PATH := "user://config.cfg"
 var d := {"difficulty":1, "kicks":5, "sudden":true, "wind":false, "rain":false,
 	"sensitivity":1.0, "control":0, "chip":false, "aim_help":true, "orientation":0, "quality":2,
 	"fps":60, "sound":true, "vibration":true, "home":"Azul FC", "away":"Vermelho SC",
-	"home_color":1, "away_color":2, "tr_keeper":true, "tr_kicks":0, "tr_targets":false, "update_auto":true, "ignored":0}
+	"home_color":1, "away_color":2, "player":"Jogador", "net_pattern":0, "net_shape":0, "net_color":0, "net_sway":0,
+	"tr_keeper":true, "tr_kicks":0, "tr_targets":false, "update_auto":true, "ignored":0}
 
 func load_file() -> void:
 	var c := ConfigFile.new()

@@ -1,6 +1,7 @@
 extends Node3D
 ## Estádio, gramado, gol, rede, refletores, torcida e chuva.
-var net_mats: Array[ShaderMaterial] = []
+const Net := preload("res://scripts/net.gd")
+var net := Net.new()
 var sun := DirectionalLight3D.new()
 var blades := MultiMeshInstance3D.new()
 var rain := CPUParticles3D.new()
@@ -69,31 +70,12 @@ func _post(a: Vector3, b: Vector3, r: float, m: Material) -> void:
 	if absf(a.x-b.x) > 0.01: mi.rotation.z = PI/2
 	elif absf(a.z-b.z) > 0.01: mi.rotation.x = atan2(b.z-a.z, b.y-a.y)
 
-func _quad(a: Vector3, b: Vector3, c: Vector3, d: Vector3, size: Vector2) -> void:
-	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var nx := 40; var ny := 16
-	for i in nx:
-		for j in ny:
-			for o in [[0,0],[1,0],[1,1],[0,0],[1,1],[0,1]]:
-				var u := float(i+o[0])/nx; var v := float(j+o[1])/ny
-				st.set_uv(Vector2(u,v))
-				st.add_vertex(a.lerp(b,u).lerp(d.lerp(c,u),v))
-	var m := ShaderMaterial.new(); m.shader = load("res://shaders/net.gdshader")
-	m.set_shader_parameter("size", size); net_mats.append(m)
-	put(st.commit(), m, Vector3.ZERO)
-
 func _goal() -> void:
 	var w := mat(Color(0.92,0.93,0.95), 0.25)
 	_post(Vector3(-3.72,0,0), Vector3(-3.72,2.5,0), 0.06, w)
 	_post(Vector3(3.72,0,0), Vector3(3.72,2.5,0), 0.06, w)
 	_post(Vector3(-3.78,2.5,0), Vector3(3.78,2.5,0), 0.06, w)
-	var tl := Vector3(-3.72,2.5,0); var tr := Vector3(3.72,2.5,0)
-	var bl := Vector3(-3.72,0,-2); var br := Vector3(3.72,0,-2)
-	var ul := Vector3(-3.72,2.35,-1.2); var ur := Vector3(3.72,2.35,-1.2)
-	_quad(ul,ur,br,bl,Vector2(7.44,2.6)); _quad(tl,tr,ur,ul,Vector2(7.44,1.2))
-	_quad(tl,ul,bl,Vector3(-3.72,0,0),Vector2(2,2.5)); _quad(tr,ur,br,Vector3(3.72,0,0),Vector2(2,2.5))
-	for x in [-3.72,3.72]:
-		_post(Vector3(x,0,-2), Vector3(x,2.35,-1.2), 0.025, w)
+	add_child(net)
 
 func _multi(mesh: Mesh, xforms: Array, colors: Array, m: Material) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
@@ -230,10 +212,3 @@ func _rain() -> void:
 	rain.direction = Vector3.DOWN; rain.spread = 2.0
 	rain.initial_velocity_min = 14.0; rain.initial_velocity_max = 17.0
 	rain.position = Vector3(0,12,7); rain.emitting = false; add_child(rain)
-
-func shake(at: Vector3) -> void:
-	for m in net_mats:
-		m.set_shader_parameter("hit", at)
-		var tw := create_tween()
-		tw.tween_method(func(v): m.set_shader_parameter("amount", v), 0.0, 0.55, 0.09)
-		tw.tween_method(func(v): m.set_shader_parameter("amount", v), 0.55, 0.0, 0.9).set_trans(Tween.TRANS_ELASTIC).set_ease(Tween.EASE_OUT)
