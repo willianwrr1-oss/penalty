@@ -1,8 +1,12 @@
 extends Node3D
-## Atleta com esqueleto. Malha, ossos e animações vêm de assets/player.bin (tools/make_players.py).
+## Atleta animado por ossos. Malha, ossos e animações vêm de assets/player.bin (tools/make_players.py).
+## Os ossos são calculados aqui e aplicados no vertex shader (shaders/bones.gdshaderinc), sem Skeleton3D:
+## o esqueleto do motor falha em alguns celulares (app fecha ao abrir ou o corpo fica invisível).
 static var data := {}
 var pivot := Node3D.new()
-var skel := Skeleton3D.new()
+var skel := Node3D.new()
+var bones := PackedVector4Array()
+var pose: Array[Transform3D] = []
 var mats: Array[ShaderMaterial] = []
 var clip := {}
 var time := 0.0
@@ -67,9 +71,11 @@ static func _load() -> void:
 		a[Mesh.ARRAY_NORMAL] = _v3(f, nv)
 		a[Mesh.ARRAY_TEX_UV] = _v2(f, nv)
 		a[Mesh.ARRAY_TEX_UV2] = _v2(f, nv)
-		a[Mesh.ARRAY_BONES] = f.get_buffer(nv*16).to_int32_array()
-		a[Mesh.ARRAY_WEIGHTS] = f.get_buffer(nv*16).to_float32_array()
-		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		# índices e pesos dos ossos seguem como dados comuns do vértice
+		a[Mesh.ARRAY_CUSTOM0] = PackedFloat32Array(Array(f.get_buffer(nv*16).to_int32_array()))
+		a[Mesh.ARRAY_CUSTOM1] = f.get_buffer(nv*16).to_float32_array()
+		var fmt := (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT) | (Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a, [], {}, fmt)
 	var clips := {}
 	for c in f.get_32():
 		var n := _text(f); var frames := f.get_32(); var fps := f.get_float(); var ev := f.get_float()
@@ -82,19 +88,11 @@ func _ready() -> void:
 	if data.is_empty(): _load()
 	add_child(pivot); pivot.position.y = 1.0
 	pivot.add_child(skel); skel.position.y = -1.0
-	var skin := Skin.new()
-	for i in data.names.size():
-		skel.add_bone(data.names[i])
-		var p: int = data.parents[i]; var j: Vector3 = data.joints[i]
-		if p >= 0: skel.set_bone_parent(i, p)
-		skel.set_bone_rest(i, Transform3D(Basis(), j - (data.joints[p] if p >= 0 else Vector3.ZERO)))
-		skin.add_bind(i, Transform3D(Basis(), -j))
-	skel.reset_bone_poses()
+	var nb: int = data.names.size()
+	pose.resize(nb); bones.resize(nb * 3); last_q.resize(nb); last_q.fill(Quaternion.IDENTITY)
 	var mi := MeshInstance3D.new(); mi.mesh = data.mesh; skel.add_child(mi); body = mi
-	mi.skin = skin; mi.skeleton = NodePath("..")
 	mi.custom_aabb = AABB(Vector3(-3,-1.5,-4), Vector3(6,5,8))
-	use_materials()
-	last_q.resize(data.names.size()); last_q.fill(Quaternion.IDENTITY)
+	use_materials(); _send_bones()
 
 func use_materials() -> void:
 	mats.clear()
@@ -107,6 +105,7 @@ func use_materials() -> void:
 				var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 				off.albedo_color = Color(0,0,0,0); body.set_surface_override_material(s, off); continue
 		m.set_shader_parameter("part", data.parts[s]); m.set_shader_parameter("noise", _noise())
+		m.set_shader_parameter("bones", bones)
 		body.set_surface_override_material(s, m); mats.append(m)
 
 func show_hair(on: bool) -> void:
@@ -163,14 +162,25 @@ func _apply() -> void:
 	var k := 1.0 if fade <= 0.0 else smoothstep(0.0, 1.0, minf(fade_t / fade, 1.0))
 	var root: Vector3 = clip.root[i].lerp(clip.root[j], u) + offset
 	last_root = from_root.lerp(root, k) if k < 1.0 else root
-	skel.set_bone_pose_position(0, last_root)
 	var quats: PackedVector4Array = clip.quat
 	for b in nb:
 		var v := quats[i*nb+b].lerp(quats[j*nb+b], u)
 		var q := Quaternion(v.x, v.y, v.z, v.w).normalized()
 		if k < 1.0: q = from_q[b].slerp(q, k)
 		last_q[b] = q
-		skel.set_bone_pose_rotation(b, q)
+	_send_bones()
+
+## monta a matriz de cada osso (hierarquia x repouso inverso) e envia aos materiais
+func _send_bones() -> void:
+	for b in last_q.size():
+		var p: int = data.parents[b]; var j: Vector3 = data.joints[b]
+		var local := Transform3D(Basis(last_q[b]), last_root if p < 0 else j - data.joints[p])
+		pose[b] = local if p < 0 else pose[p] * local
+		var m: Transform3D = pose[b] * Transform3D(Basis.IDENTITY, -j)
+		bones[b*3] = Vector4(m.basis.x.x, m.basis.y.x, m.basis.z.x, m.origin.x)
+		bones[b*3+1] = Vector4(m.basis.x.y, m.basis.y.y, m.basis.z.y, m.origin.y)
+		bones[b*3+2] = Vector4(m.basis.x.z, m.basis.y.z, m.basis.z.z, m.origin.z)
+	for m in mats: m.set_shader_parameter("bones", bones)
 
 func hips() -> Vector3:
 	return skel.global_transform * last_root

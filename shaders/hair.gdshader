@@ -1,12 +1,13 @@
 shader_type spatial;
 render_mode cull_disabled;
 #include "res://shaders/athlete_marks.gdshaderinc"
+#include "res://shaders/bones.gdshaderinc"
 // cabelo crespo em camadas: cada camada mantém só os fios que chegam à sua altura
 uniform float hair_length = 0.02;
 varying vec3 r;
 varying float layer;
 float h(vec3 p){ return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453); }
-void vertex(){ r=vec3(UV.x,UV.y,UV2.x); layer=UV2.y; VERTEX+=NORMAL*hair_length*UV2.y; }
+void vertex(){ r=vec3(UV.x,UV.y,UV2.x); layer=UV2.y; VERTEX+=NORMAL*hair_length*UV2.y; skin_vertex(CUSTOM0,CUSTOM1,VERTEX,NORMAL); }
 void fragment(){
  float fib=h(floor(r*30.0)); vec3 q=fract(r*30.0)-0.5;
  float fade=smoothstep(EYE_Y+0.52,EYE_Y+0.95,r.y+max(0.0,HEAD_Z-r.z)*0.35);

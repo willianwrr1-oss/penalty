@@ -1,6 +1,7 @@
 shader_type spatial;
 //LITE
 #include "res://shaders/athlete_marks.gdshaderinc"
+#include "res://shaders/bones.gdshaderinc"
 uniform vec4 skin : source_color;
 uniform vec4 shirt : source_color;
 uniform vec4 shorts : source_color;
@@ -15,6 +16,7 @@ varying float extra;
 void vertex(){
  r=vec3(UV.x, UV.y, UV2.x); extra=UV2.y;
  if(part==6 && keeper){ VERTEX+=NORMAL*0.009; }
+ skin_vertex(CUSTOM0,CUSTOM1,VERTEX,NORMAL);
 }
 // ruído pronto em textura: uma leitura no lugar de dezenas de contas por ponto da tela
 uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
