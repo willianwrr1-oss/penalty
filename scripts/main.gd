@@ -5,6 +5,7 @@ const Config := preload("res://scripts/config.gd")
 const Updater := preload("res://scripts/updater.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const V := preload("res://scripts/version.gd")
+const Kit := preload("res://scripts/kit.gd")
 const SPOT := Vector3(0, 0.11, 11)
 const COLORS := [["Amarelo", Color("e8b81c")], ["Azul", Color("1747a6")], ["Vermelho", Color("b32018")],
 	["Branco", Color("e8eaee")], ["Verde", Color("0f7a3c")], ["Preto", Color("15171c")]]
@@ -53,6 +54,11 @@ var cam_fov := 30.0
 var target_ring := MeshInstance3D.new()
 var target_pos := Vector3.ZERO
 var hits := 0
+var backdrop: ColorRect
+var window: Control
+var sheet: Control
+var board: VBoxContainer
+var wide := false
 
 func _ready() -> void:
 	cfg.load_file()
@@ -83,19 +89,29 @@ func _ready() -> void:
 
 # ---------- aparência ----------
 func _style(bg: Color, radius := 28) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new(); s.bg_color = bg
-	s.set_corner_radius_all(radius); s.set_content_margin_all(22)
-	return s
+	return Kit.box(bg, radius, 32, 22)
 
 func _theme() -> Theme:
-	var th := Theme.new(); th.default_font_size = 40
-	for type in ["Button", "OptionButton", "CheckButton"]:
-		th.set_stylebox("normal", type, _style(Color(0.06,0.13,0.34,0.92)))
-		th.set_stylebox("hover", type, _style(Color(0.09,0.18,0.44,0.95)))
-		th.set_stylebox("pressed", type, _style(Color(0.13,0.26,0.6,1)))
+	var th := Theme.new(); th.default_font_size = 42; th.default_font = Kit.font("body")
+	for type in ["Button", "CheckButton"]:
+		th.set_stylebox("normal", type, _style(Color(Kit.CARD, 0.94), 36))
+		th.set_stylebox("hover", type, _style(Color(Kit.CARD, 0.94), 36))
+		th.set_stylebox("pressed", type, _style(Kit.PRESS, 36))
 		th.set_stylebox("focus", type, StyleBoxEmpty.new())
-	th.set_stylebox("panel", "PanelContainer", _style(Color(0.035,0.07,0.17,0.95), 40))
-	th.set_stylebox("normal", "LineEdit", _style(Color(0.1,0.14,0.26,1), 18))
+		th.set_font("font", type, Kit.font("bold"))
+	th.set_stylebox("panel", "PanelContainer", _style(Color(Kit.BG, 0.94), 52))
+	th.set_stylebox("normal", "LineEdit", _style(Kit.CARD, 30))
+	th.set_stylebox("focus", "LineEdit", StyleBoxEmpty.new())
+	th.set_stylebox("scroll", "VScrollBar", Kit.box(Color(1,1,1,0.05), 5, 5, 0))
+	th.set_stylebox("grabber", "VScrollBar", Kit.box(Color(1,1,1,0.28), 5, 5, 0))
+	th.set_stylebox("slider", "HSlider", Kit.box(Kit.LINE, 7, 0, 7))
+	th.set_stylebox("grabber_area", "HSlider", Kit.box(YELLOW, 7, 0, 7))
+	th.set_stylebox("grabber_area_highlight", "HSlider", Kit.box(YELLOW, 7, 0, 7))
+	var g := GradientTexture2D.new(); g.width = 60; g.height = 60; g.fill = GradientTexture2D.FILL_RADIAL
+	g.fill_from = Vector2(0.5, 0.5); g.fill_to = Vector2(1.0, 0.5)
+	g.gradient = Gradient.new(); g.gradient.offsets = PackedFloat32Array([0.0, 0.93, 1.0])
+	g.gradient.colors = PackedColorArray([Color.WHITE, Color.WHITE, Color(1,1,1,0)])
+	for n in ["grabber", "grabber_highlight"]: th.set_icon(n, "HSlider", g)
 	return th
 
 func _label(text: String, size := 40, color := Color.WHITE) -> Label:
@@ -106,16 +122,16 @@ func _label(text: String, size := 40, color := Color.WHITE) -> Label:
 	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color(0,0,0,0.7))
 	l.add_theme_constant_override("outline_size", size / 6)
+	if size >= 50: l.add_theme_font_override("font", Kit.font("title"))
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return l
 
-func _button(text: String, cb: Callable) -> Button:
-	var b := Button.new(); b.text = text; b.custom_minimum_size = Vector2(0, 110)
-	b.pressed.connect(cb); return b
+func _button(text: String, cb: Callable, primary := false) -> Button:
+	return Kit.action(text, cb, primary)
 
 func _clear() -> void:
 	for c in root.get_children(): c.queue_free()
-	aim_box = null; pause_box = null; scroller = null; guide_mesh.clear_surfaces()
+	aim_box = null; pause_box = null; scroller = null; backdrop = null; window = null; sheet = null; board = null; guide_mesh.clear_surfaces()
 	score_label = null; msg_label = null; hint_label = null; upd_label = null; upd_button = null
 
 func _panel(width := 820.0) -> VBoxContainer:
@@ -135,11 +151,10 @@ func _notification(what: int) -> void:
 
 ## botão/gesto "voltar" do Android: fecha o que está aberto e volta uma tela
 func _back() -> void:
-	for o in root.find_children("*", "OptionButton", true, false):
-		if o.get_popup().visible: o.get_popup().hide(); return
+	if sheet: _close_sheet(); return
 	if pause_box: _close_pause(); return
 	match state:
-		"intro", "settings", "update", "over", "training": show_menu()
+		"intro", "settings", "update", "over", "training", "teams": show_menu()
 		"menu": _ask("Sair do jogo?", "Sair", func(): get_tree().quit())
 		_: _ask("Sair da partida?", "Ir para o menu", show_menu)
 
@@ -151,28 +166,12 @@ func _ask(question: String, yes: String, action: Callable) -> void:
 	var p := PanelContainer.new(); cc.add_child(p)
 	var v := VBoxContainer.new(); v.custom_minimum_size.x = 640
 	v.add_theme_constant_override("separation", 20); p.add_child(v)
-	v.add_child(_label(question, 52, YELLOW))
-	v.add_child(_button(yes, action))
+	v.add_child(_label(question, 72))
+	v.add_child(_button(yes, action, true))
 	v.add_child(_button("Cancelar", _close_pause))
 
 func _close_pause() -> void:
 	if pause_box: pause_box.queue_free(); pause_box = null
-
-## barra fixa no topo das telas internas
-func _nav_bar() -> void:
-	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 20)
-	_anchored(h, Control.PRESET_TOP_WIDE, 24, 134)
-	h.offset_left = 30; h.offset_right = -30
-	var back := _button("← Voltar", _back); back.custom_minimum_size.x = 300; h.add_child(back)
-	var gap := Control.new(); gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(gap)
-	var home := _button("Início", show_menu); home.custom_minimum_size.x = 250; h.add_child(home)
-
-## deixa o arrasto do dedo chegar à rolagem, mesmo começando sobre um item
-func _touch_pass(node: Node) -> void:
-	if node is Control and node.mouse_filter == Control.MOUSE_FILTER_STOP:
-		node.mouse_filter = Control.MOUSE_FILTER_PASS
-	if node is OptionButton: node.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
-	for c in node.get_children(): _touch_pass(c)
 
 # ---------- configurações aplicadas ----------
 func apply_settings() -> void:
@@ -196,6 +195,9 @@ func _dress() -> void:
 	var shooter := theirs if cpu_turn else mine
 	var gk := Color("18a558") if cpu_turn else Color("f26a0f")
 	kicker.dress(shooter, Color(0.9,0.9,0.92) if shooter.v < 0.8 else Color(0.05,0.07,0.15), shooter, false, Color(0.55,0.33,0.22), 9 if cpu_turn else 10)
+	if state == "teams":
+		keeper.dress(theirs, Color(0.9,0.9,0.92) if theirs.v < 0.8 else Color(0.05,0.07,0.15), theirs, false, Color(0.62,0.40,0.28), 9)
+		return
 	keeper.dress(gk, Color(0.04,0.04,0.05), gk, true, Color(0.42,0.24,0.15), 1)
 
 func _follow_ball(dt: float) -> void:
@@ -211,6 +213,7 @@ func _set_view(pos: Vector3, look: Vector3, fov: float) -> void:
 	cam.fov = fov; cam.look_at(look)
 
 func _frame_camera() -> void:
+	if window: _frame_window(); return
 	var size := get_viewport().get_visible_rect().size
 	if size.y > size.x:
 		cam.keep_aspect = Camera3D.KEEP_WIDTH; _set_view(Vector3(0.35, 2.3, 19.6), Vector3(-0.1, 0.85, 4.0), 32.0)
@@ -225,89 +228,242 @@ func show_intro() -> void:
 	var skip := _label("Toque para pular", 34)
 	_anchored(skip, Control.PRESET_BOTTOM_WIDE, -130, -60)
 
+## base das telas: fundo escuro, margem e colunas conforme a posição do aparelho
+func _screen(st: String, title := "") -> VBoxContainer:
+	_clear(); state = st; wide = _is_wide()
+	target_ring.visible = false
+	backdrop = ColorRect.new(); backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE; root.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var m := ShaderMaterial.new(); m.shader = load("res://shaders/backdrop.gdshader"); backdrop.material = m
+	var mg := MarginContainer.new(); root.add_child(mg); mg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right"]: mg.add_theme_constant_override("margin_" + side, 90 if wide else 54)
+	mg.add_theme_constant_override("margin_top", 34 if wide else 56); mg.add_theme_constant_override("margin_bottom", 34 if wide else 56)
+	var v := Kit.stack(30 if wide else 40); mg.add_child(v)
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 36); v.add_child(h)
+	if title != "":
+		h.add_child(Kit.icon_button("back", _back))
+		h.add_child(Kit.text(title, 84, Color.WHITE, "title"))
+	else:
+		h.add_child(Kit.text("PÊNALTI", 84, Color.WHITE, "title")); h.add_theme_constant_override("separation", 18)
+		h.add_child(Kit.text("PRO", 84, YELLOW, "title")); h.add_child(Kit.gap(0, true))
+		h.add_child(Kit.icon_button("gear", show_settings))
+	return v
+
+func _is_wide() -> bool:
+	var s := get_viewport().get_visible_rect().size
+	return s.x > s.y
+
+## área transparente do fundo por onde se vê o estádio
+func _window(parent: Container, shade: float) -> Control:
+	window = Control.new(); window.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	window.size_flags_horizontal = Control.SIZE_EXPAND_FILL; window.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	window.custom_minimum_size = Vector2(0, 420); parent.add_child(window)
+	backdrop.material.set_shader_parameter("shade", shade)
+	window.item_rect_changed.connect(_frame_window); window.ready.connect(_frame_window)
+	_frame_window.call_deferred()
+	return window
+
+func _frame_window() -> void:
+	if not window or not backdrop: return
+	var r := window.get_global_rect(); var full := get_viewport().get_visible_rect().size
+	if r.size.x < 10.0: return
+	backdrop.material.set_shader_parameter("size", full)
+	backdrop.material.set_shader_parameter("hole", Vector4(r.position.x, r.position.y, r.size.x, r.size.y))
+	var teams := state == "teams"
+	var look := Vector3(0.0, 0.93, 11.6) if teams else Vector3(-0.35, 1.05, 0)
+	var pos := Vector3(0, 1.25, 17.2) if teams else Vector3(1.9, 2.1, 19.4)
+	# enquadra o assunto dentro da janela, qualquer que seja a posição dela na tela
+	var need := Vector2(2.5, 2.25) if teams else Vector2(9.4, 6.4)
+	var per_px := maxf(need.x / r.size.x, need.y / r.size.y)
+	var dist := pos.distance_to(look); var tan_v := per_px * full.y * 0.5 / dist
+	var c := r.get_center() if teams else r.position + r.size * Vector2(0.5, 0.29 if wide else 0.36)
+	var ndc := Vector2(c.x / full.x * 2.0 - 1.0, 1.0 - c.y / full.y * 2.0)
+	cam.keep_aspect = Camera3D.KEEP_HEIGHT
+	_set_view(pos, look, clampf(rad_to_deg(2.0 * atan(tan_v)), 5.0, 110.0))
+	cam.rotate_object_local(Vector3.RIGHT, -atan(ndc.y * tan_v))
+	cam.rotate_object_local(Vector3.UP, atan(ndc.x * tan_v * full.x / full.y))
+
 func show_menu() -> void:
-	_clear(); state = "menu"; cpu_turn = false; reset_kick(); _frame_camera()
-	var v := _panel(720)
-	v.add_child(_label("PÊNALTI PRO", 90, YELLOW))
-	v.add_child(_button("Disputa de pênaltis", start.bind("shootout")))
-	v.add_child(_button("Só bater pênaltis", show_training))
-	v.add_child(_button("Configurações", show_settings))
-	v.add_child(_button("Atualizar o app", show_update))
-	v.add_child(_label("Versão " + V.NAME, 28, Color(0.7,0.75,0.85)))
+	mode = "shootout"; _clear(); state = "menu"; cpu_turn = false; reset_kick()
+	var v := _screen("menu")
+	var body: BoxContainer = HBoxContainer.new() if wide else VBoxContainer.new()
+	body.add_theme_constant_override("separation", 40); body.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(body)
+	var hero := _window(body, 1.0); hero.size_flags_stretch_ratio = 1.35
+	var hv := Kit.stack(14); hero.add_child(hv); hv.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hv.offset_left = 52; hv.offset_right = -52; hv.offset_bottom = -50; hv.alignment = BoxContainer.ALIGNMENT_END
+	hv.add_child(Kit.text("Disputa de pênaltis", 104, Color.WHITE, "title"))
+	var sub := Kit.text("%s x %s, %d cobranças" % [cfg.d.home, cfg.d.away, cfg.d.kicks], 42, Color("ced7ea"))
+	sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; hv.add_child(sub); hv.add_child(Kit.gap(12))
+	hv.add_child(_button("Jogar", start.bind("shootout"), true))
+	var side := Kit.stack(40); body.add_child(side)
+	var pair := HBoxContainer.new(); pair.add_theme_constant_override("separation", 40); side.add_child(pair)
+	if wide: pair.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pair.add_child(_tile("target", "Só bater\npênaltis", show_training))
+	pair.add_child(_tile("shirt", "Times\ne cores", show_teams))
+	var g := Kit.group(side); var r := Kit.row(g, "update", "down", "Atualizar o app", show_update)
+	r.get_child(0).modulate = YELLOW; r.get_parent().custom_minimum_size.y = 190
+	r.add_child(Kit.text("Versão " + V.NAME, 38, Kit.MUTED))
+
+func _tile(icon: String, title: String, cb: Callable) -> Button:
+	var b := Button.new(); b.custom_minimum_size.y = 360; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	Kit.skin(b, Kit.CARD, Kit.PRESS, 58); b.pressed.connect(cb)
+	var v := Kit.stack(0); b.add_child(v); v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	v.offset_left = 48; v.offset_top = 46; v.offset_right = -30; v.offset_bottom = -40
+	var i := Kit.icon(icon, 86, YELLOW); i.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; v.add_child(i)
+	var s := Kit.gap(); s.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(s)
+	v.add_child(Kit.text(title, 48, Color.WHITE, "bold"))
+	return b
+
+func _scroll(parent: Container) -> BoxContainer:
+	var sc := ScrollContainer.new(); scroller = sc; sc.scroll_deadzone = 24
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL; sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(sc)
+	var b: BoxContainer = HBoxContainer.new() if wide else VBoxContainer.new()
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	b.add_theme_constant_override("separation", 44); sc.add_child(b)
+	return b
+
+func _save_value(key: String, value) -> void:
+	cfg.d[key] = value; cfg.save_file(); apply_settings()
+
+func _switch(g: VBoxContainer, icon: String, title: String, key: String) -> void:
+	var tg := Kit.Toggle.new(cfg.d[key])
+	Kit.row(g, key, icon, title, func(): tg.flip(not cfg.d[key]); _save_value(key, not cfg.d[key])).add_child(tg)
+
+func _choice(g: VBoxContainer, icon: String, title: String, key: String, names: Array, values: Array) -> void:
+	var l := Kit.text(names[maxi(values.find(cfg.d[key]), 0)], 46, Kit.MUTED)
+	var pick := func(i: int): l.text = names[i]; _save_value(key, values[i])
+	var h := Kit.row(g, key, icon, title, func(): _open_sheet(title, names, values.find(cfg.d[key]), pick))
+	h.add_child(l); h.add_child(Kit.icon("chev", 44, Color("6f82ad")))
+
+## painel que sobe do rodapé
+func _sheet_base(title: String) -> VBoxContainer:
+	_close_sheet()
+	var s := Control.new(); sheet = s; root.add_child(s); s.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var dim := Button.new(); s.add_child(dim); dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	Kit.skin(dim, Color(0,0,0,0.6), Color(0,0,0,0.6)); dim.pressed.connect(_close_sheet)
+	var p := PanelContainer.new(); s.add_child(p)
+	var st := Kit.box(Kit.BG, 60, 48, 44); st.border_color = Kit.LINE; st.set_border_width_all(3)
+	p.add_theme_stylebox_override("panel", st)
+	p.anchor_left = 0.5; p.anchor_right = 0.5; p.anchor_top = 1.0; p.anchor_bottom = 1.0
+	var w := minf(get_viewport().get_visible_rect().size.x - 60.0, 1020.0)
+	p.offset_left = -w/2; p.offset_right = w/2; p.offset_bottom = -30; p.offset_top = -30
+	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var v := Kit.stack(26); p.add_child(v); v.add_child(Kit.text(title, 66, Color.WHITE, "title"))
+	s.modulate.a = 0.0; s.create_tween().tween_property(s, "modulate:a", 1.0, 0.12)
+	return v
+
+func _open_sheet(title: String, names: Array, current: int, pick: Callable) -> void:
+	var g := Kit.group(_sheet_base(title))
+	for i in names.size():
+		var h := Kit.row(g, "op%d" % i, "", names[i], func(): _close_sheet(); pick.call(i))
+		h.get_parent().custom_minimum_size.y = 132
+		if i == current: h.add_child(Kit.icon("check", 62, YELLOW))
+
+func _close_sheet() -> void:
+	if sheet: sheet.queue_free(); sheet = null
+
+func show_settings() -> void:
+	var b := _scroll(_screen("settings", "Configurações"))
+	var one := Kit.stack(44); b.add_child(one)
+	var two := one
+	if wide: two = Kit.stack(44); b.add_child(two)
+	var g := Kit.group(one, "Jogo")
+	_choice(g, "glove", "Goleiro", "difficulty", ["Fácil","Médio","Difícil"], [0,1,2])
+	_choice(g, "cup", "Cobranças", "kicks", ["3","5","10"], [3,5,10])
+	_switch(g, "target", "Morte súbita", "sudden")
+	g = Kit.group(one, "Clima")
+	_switch(g, "wind", "Vento", "wind"); _switch(g, "rain", "Chuva", "rain")
+	g = Kit.group(two, "Controle")
+	_choice(g, "hand", "Jeito de chutar", "control", ["Mira com seta","Deslize"], [0,1])
+	_choice(g, "route", "Guia de mira", "aim_help", ["Curta","Completa"], [false,true])
+	_choice(g, "bolt", "Sensibilidade do deslize", "sensitivity", ["Baixa","Normal","Alta"], [0.8,1.0,1.25])
+	_switch(g, "ball", "Cavadinha no deslize", "chip")
+	g = Kit.group(two, "Aparelho")
+	_choice(g, "screen", "Tela", "orientation", ["Automática","Retrato","Paisagem"], [0,1,2])
+	_choice(g, "image", "Gráficos", "quality", ["Leve","Médio","Alto"], [0,1,2])
+	_choice(g, "film", "Quadros por segundo", "fps", ["30","60","120"], [30,60,120])
+	_switch(g, "sound", "Som", "sound"); _switch(g, "vibra", "Vibração", "vibration")
 
 ## modo em que só o jogador bate
 func show_training() -> void:
-	_clear(); state = "training"
-	var v := _panel(900)
-	v.add_child(_label("Só bater pênaltis", 56, YELLOW))
-	v.add_child(_label("Você cobra todas. O rival não bate.", 32, Color(0.75,0.8,0.9)))
-	_option(v, "Goleiro no gol", "tr_keeper", ["Sem goleiro","Com goleiro"], [false,true])
-	_option(v, "Nível do goleiro", "difficulty", ["Fácil","Médio","Difícil"], [0,1,2])
-	_option(v, "Cobranças", "tr_kicks", ["Livre","5","10","20"], [0,5,10,20])
-	_option(v, "Alvos no gol", "tr_targets", ["Desligado","Ligado"], [false,true])
-	v.add_child(_button("Começar", start.bind("training")))
-	_nav_bar()
+	var v := _screen("training", "Só bater pênaltis")
+	var b := _scroll(v); var one := Kit.stack(44); b.add_child(one)
+	one.add_child(Kit.text("Você cobra todas. O rival não bate.", 42, Kit.MUTED))
+	var g := Kit.group(one)
+	_switch(g, "glove", "Goleiro no gol", "tr_keeper")
+	_choice(g, "bolt", "Nível do goleiro", "difficulty", ["Fácil","Médio","Difícil"], [0,1,2])
+	_choice(g, "ball", "Cobranças", "tr_kicks", ["Livre","5","10","20"], [0,5,10,20])
+	_switch(g, "target", "Alvos no gol", "tr_targets")
+	v.add_child(_button("Começar", start.bind("training"), true))
+
+func show_teams() -> void:
+	mode = "shootout"; _clear(); cpu_turn = false; reset_kick()
+	var v := _screen("teams", "Times e cores")
+	var body: BoxContainer = HBoxContainer.new() if wide else VBoxContainer.new()
+	body.add_theme_constant_override("separation", 40); body.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(body)
+	_window(body, 0.0)
+	var side := Kit.stack(40); body.add_child(side)
+	for t2 in [["Seu time", "home", "home_color"], ["Rival", "away", "away_color"]]:
+		var g := Kit.group(side, t2[0]); var key: String = t2[1]
+		var l := Kit.text(cfg.d[key], 46, Kit.MUTED)
+		var h := Kit.row(g, key, "edit", "Nome", func(): _edit_name(key, l))
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.custom_minimum_size.x = 420
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(l)
+		g.add_child(_swatches(t2[2]))
+	# os dois uniformes posam de frente
+	kicker.position = Vector3(-0.55, 0, 11.6); kicker.rotation.y = 0.18
+	keeper.position = Vector3(0.55, 0, 11.6); keeper.pivot.rotation = Vector3(0, -0.18, 0); keeper.play("pose", 0.0, 0.9, true); kicker.play("pose", 0.0, 1.0, true)
+	ball.position = Vector3(0, 0.11, 12.0); _dress()
+
+func _swatches(key: String) -> Control:
+	var m := MarginContainer.new(); m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for s in ["left","right"]: m.add_theme_constant_override("margin_" + s, 40)
+	m.add_theme_constant_override("margin_bottom", 34); m.add_theme_constant_override("margin_top", 6)
+	var h := HBoxContainer.new(); h.name = key; h.add_theme_constant_override("separation", 14); m.add_child(h)
+	for i in COLORS.size():
+		var b := Button.new(); b.custom_minimum_size.y = 112; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.tooltip_text = COLORS[i][0]; b.focus_mode = Control.FOCUS_NONE; h.add_child(b)
+		b.pressed.connect(func(): _save_value(key, i); _paint_swatches(h, i))
+	_paint_swatches(h, cfg.d[key])
+	return m
+
+func _paint_swatches(h: HBoxContainer, current: int) -> void:
+	for i in h.get_child_count():
+		for st in ["normal","hover","pressed","hover_pressed"]:
+			var s := Kit.box(COLORS[i][1], 30); s.border_color = Color.WHITE if i == current else Kit.LINE
+			s.set_border_width_all(9 if i == current else 3); h.get_child(i).add_theme_stylebox_override(st, s)
+
+func _edit_name(key: String, shown: Label) -> void:
+	var v := _sheet_base("Nome do time" if key == "home" else "Nome do rival")
+	# no topo da tela, para o teclado não cobrir
+	var p: Control = v.get_parent(); p.anchor_top = 0.0; p.anchor_bottom = 0.0
+	p.offset_top = 60; p.offset_bottom = 60; p.grow_vertical = Control.GROW_DIRECTION_END
+	var e := LineEdit.new(); e.text = cfg.d[key]; e.max_length = 18; e.custom_minimum_size.y = 130
+	e.add_theme_font_size_override("font_size", 52); v.add_child(e)
+	var ok := func():
+		var n := e.text.strip_edges()
+		if n != "": cfg.d[key] = n; cfg.save_file(); shown.text = n
+		_close_sheet()
+	e.text_submitted.connect(func(_s): ok.call()); v.add_child(_button("Salvar", ok, true))
+	e.grab_focus(); e.caret_column = e.text.length()
+
+func show_update() -> void:
+	var v := _screen("update", "Atualizar o app")
+	var b := _scroll(v); var one := Kit.stack(44); b.add_child(one)
+	var g := Kit.group(one)
+	Kit.row(g, "version", "down", "Versão instalada", func(): pass).add_child(Kit.text(V.NAME, 46, Kit.MUTED))
+	one.add_child(Kit.text("Novidades desta versão", 38, Kit.MUTED, "bold"))
+	var n := Kit.text(V.NOTES, 44, Color("dde5f5")); n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(n)
+	upd_label = Kit.text("", 44, YELLOW, "bold"); upd_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(upd_label)
+	upd_button = _button("Atualizar agora", up.install, true); upd_button.visible = false; v.add_child(upd_button)
+	v.add_child(_button("Verificar agora", up.check))
 
 func _new_target() -> void:
 	target_ring.visible = mode == "training" and cfg.d.tr_targets and score_label != null
 	target_pos = Vector3([-1,1].pick_random() * randf_range(1.6, 2.95), randf_range(0.6, 1.85), 0)
 	target_ring.position = target_pos
-
-func _option(v: VBoxContainer, title: String, key: String, names: Array, values: Array) -> void:
-	var h := HBoxContainer.new(); v.add_child(h)
-	var l := _label(title, 36); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT; h.add_child(l)
-	var o := OptionButton.new(); o.custom_minimum_size = Vector2(380, 90); h.add_child(o)
-	for n in names: o.add_item(n)
-	o.selected = maxi(values.find(cfg.d[key]), 0)
-	o.get_popup().add_theme_font_size_override("font_size", 40)
-	o.item_selected.connect(func(i): cfg.d[key] = values[i]; cfg.save_file(); apply_settings())
-
-func _name_field(v: VBoxContainer, title: String, key: String) -> void:
-	v.add_child(_label(title, 32))
-	var e := LineEdit.new(); e.text = cfg.d[key]; e.max_length = 18; v.add_child(e)
-	e.text_changed.connect(func(s): cfg.d[key] = s; cfg.save_file())
-
-func show_settings() -> void:
-	_clear(); state = "settings"
-	var sc := ScrollContainer.new(); root.add_child(sc); sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sc.offset_left = 30; sc.offset_right = -30; sc.offset_top = 160; sc.offset_bottom = -30
-	scroller = sc; sc.scroll_deadzone = 24
-	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	var p := PanelContainer.new(); p.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(p)
-	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 16); p.add_child(v)
-	v.add_child(_label("Configurações", 56, YELLOW))
-	var yes := ["Desligado","Ligado"]; var b := [false,true]
-	var cn: Array = COLORS.map(func(c): return c[0]); var ci: Array = range(COLORS.size())
-	_option(v, "Goleiro", "difficulty", ["Fácil","Médio","Difícil"], [0,1,2])
-	_option(v, "Cobranças", "kicks", ["3","5","10"], [3,5,10])
-	_option(v, "Morte súbita", "sudden", yes, b)
-	_option(v, "Vento", "wind", yes, b)
-	_option(v, "Chuva", "rain", yes, b)
-	_option(v, "Controle", "control", ["Mira com seta","Deslize"], [0,1])
-	_option(v, "Sensibilidade", "sensitivity", ["Baixa","Normal","Alta"], [0.8,1.0,1.25])
-	_option(v, "Chute", "chip", ["Normal","Cavadinha"], b)
-	_option(v, "Guia de mira", "aim_help", ["Curta","Completa"], b)
-	_option(v, "Tela", "orientation", ["Automática","Retrato","Paisagem"], [0,1,2])
-	_option(v, "Gráficos", "quality", ["Leve","Médio","Alto"], [0,1,2])
-	_option(v, "Quadros por segundo", "fps", ["30","60","120"], [30,60,120])
-	_option(v, "Som", "sound", yes, b)
-	_option(v, "Vibração", "vibration", yes, b)
-	_option(v, "Sua cor", "home_color", cn, ci)
-	_option(v, "Cor do rival", "away_color", cn, ci)
-	_name_field(v, "Nome do seu time", "home")
-	_name_field(v, "Nome do rival", "away")
-	v.add_child(_button("Voltar", show_menu))
-	_touch_pass(p); _nav_bar()
-
-func show_update() -> void:
-	_clear(); state = "update"
-	var v := _panel()
-	v.add_child(_label("Atualização", 56, YELLOW))
-	upd_label = _label("Versão instalada: " + V.NAME, 36); v.add_child(upd_label)
-	upd_button = _button("Atualizar agora", up.install); upd_button.visible = false; v.add_child(upd_button)
-	v.add_child(_button("Verificar agora", up.check))
-	_nav_bar()
 
 func _on_update_status(text: String, has_update: bool) -> void:
 	if upd_label: upd_label.text = text
@@ -319,24 +475,44 @@ func start(m: String) -> void:
 	_clear(); _hud(); reset_kick(); sfx.play("whistle")
 
 func _hud() -> void:
-	score_label = _label("", 40); _anchored(score_label, Control.PRESET_TOP_WIDE, 70, 250)
-	msg_label = _label("", 110, YELLOW); _anchored(msg_label, Control.PRESET_TOP_WIDE, 300, 450)
-	hint_label = _label("Deslize em direção ao gol. Rápido = forte. Arco = curva.", 30)
+	var full := get_viewport().get_visible_rect().size
+	var b := Kit.icon_button("back", _back); root.add_child(b); b.position = Vector2(30, 30)
+	var p := PanelContainer.new(); p.add_theme_stylebox_override("panel", Kit.box(Color(Kit.BG, 0.90), 34, 30, 16)); root.add_child(p)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE; p.position = Vector2(180, 30)
+	p.custom_minimum_size.x = minf(full.x - 210.0, 820.0)
+	board = Kit.stack(4); p.add_child(board)
+	score_label = Kit.text("", 36, Kit.MUTED); board.add_child(score_label)
+	msg_label = _label("", 150, YELLOW); _anchored(msg_label, Control.PRESET_TOP_WIDE, 330, 500)
+	hint_label = _label("Deslize em direção ao gol. Rápido = forte. Arco = curva.", 36)
 	_anchored(hint_label, Control.PRESET_BOTTOM_WIDE, -170, -40)
-	var b := _button("← Menu", _back); root.add_child(b); b.position = Vector2(24, 24)
-	b.custom_minimum_size = Vector2(150, 80)
 	_score()
+
+func _board_row(color: Color, title: String, marks: Array, total: int, value: String) -> void:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 20); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	board.add_child(h); board.move_child(h, score_label.get_index())
+	var c := ColorRect.new(); c.color = color; c.custom_minimum_size = Vector2(12, 48)
+	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER; c.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(c)
+	var l := Kit.text(title, 46, Color.WHITE, "head"); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; h.add_child(l)
+	if total > 0: h.add_child(Kit.Dots.new(marks, total))
+	var n := Kit.text(value, 58, YELLOW, "title"); n.custom_minimum_size.x = 46
+	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(n)
 
 func _score() -> void:
 	if not score_label: return
-	var dots := func(a: Array): return " ".join(a.map(func(g): return "●" if g else "✕"))
+	for c in board.get_children():
+		if c != score_label: board.remove_child(c); c.queue_free()
+	var foot: Array = []
 	if mode == "training":
-		var total: String = " de %d" % cfg.d.tr_kicks if cfg.d.tr_kicks > 0 else ""
-		score_label.text = "Só cobranças\n%d gols em %d%s" % [me.count(true), me.size(), total]
-		if cfg.d.tr_targets: score_label.text += "\nNo alvo: %d" % hits
+		var total: String = "%d de %d" % [me.size(), cfg.d.tr_kicks] if cfg.d.tr_kicks > 0 else str(me.size())
+		_board_row(YELLOW, "Gols", me, 10, str(me.count(true)))
+		foot.append("Cobranças: " + total)
+		if cfg.d.tr_targets: foot.append("No alvo: %d" % hits)
 	else:
-		score_label.text = "%s  %d x %d  %s\n%s\n%s" % [cfg.d.home, me.count(true), cpu.count(true), cfg.d.away, dots.call(me), dots.call(cpu)]
-	if cfg.d.wind: score_label.text += "\nVento %s %.1f" % ["→" if wind > 0 else "←", absf(wind*10.0)]
+		_board_row(COLORS[cfg.d.home_color][1], cfg.d.home, me, cfg.d.kicks, str(me.count(true)))
+		_board_row(COLORS[cfg.d.away_color][1], cfg.d.away, cpu, cfg.d.kicks, str(cpu.count(true)))
+	if cfg.d.wind: foot.append("Vento para a %s: %.1f" % ["direita" if wind > 0 else "esquerda", absf(wind*10.0)])
+	score_label.text = "   ".join(foot); score_label.visible = foot.size() > 0
 
 func reset_kick() -> void:
 	state = "aim" if score_label else state
@@ -377,14 +553,29 @@ func _flight(target: Vector3, power: float, chip: bool) -> Dictionary:
 
 # ---------- mira com seta ----------
 func _on_resize() -> void:
+	# ao girar o aparelho, a tela é remontada na nova posição
+	if backdrop and _is_wide() != wide:
+		match state:
+			"menu": show_menu()
+			"settings": show_settings()
+			"training": show_training()
+			"teams": show_teams()
+			"update": show_update()
+		return
 	_frame_camera(); _aim_ui()
 
 func _slider(box: Container, title: String, lo: float, hi: float, value: float, cb: Callable) -> void:
 	var h := HBoxContainer.new(); box.add_child(h)
-	var l := _label(title, 32); l.custom_minimum_size.x = 150; h.add_child(l)
+	var l := Kit.text(title, 42); l.custom_minimum_size.x = 150; h.add_child(l)
 	var s := HSlider.new(); s.min_value = lo; s.max_value = hi; s.step = 0.05; s.value = value
 	s.custom_minimum_size = Vector2(300, 80); s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if lo < 0.0: # efeito: o zero fica no meio, sem preenchimento
+		for n in ["grabber_area", "grabber_area_highlight"]: s.add_theme_stylebox_override(n, StyleBoxEmpty.new())
+		s.draw.connect(func():
+			var x := lerpf(30, s.size.x - 30, s.ratio); var mid := s.size.x / 2.0
+			s.draw_rect(Rect2(minf(x, mid), s.size.y/2.0 - 7, absf(x - mid), 14), YELLOW)
+			s.draw_rect(Rect2(mid - 2, s.size.y/2.0 - 18, 4, 36), Color(1,1,1,0.5)))
 	s.value_changed.connect(cb); h.add_child(s)
 
 func _aim_ui() -> void:
@@ -397,15 +588,21 @@ func _aim_ui() -> void:
 	_slider(v, "Efeito", -1.4, 1.4, aim_curve, func(x): aim_curve = x; _draw_aim())
 	_slider(v, "Força", 0.2, 1.0, aim_power, func(x): aim_power = x; _draw_aim())
 	var h := HBoxContainer.new(); v.add_child(h)
-	var chip := CheckButton.new(); chip.text = "Cavadinha"; chip.button_pressed = aim_chip; h.add_child(chip)
-	chip.toggled.connect(func(x): aim_chip = x; _draw_aim())
-	var go := _button("CHUTAR", _shoot_aim); go.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(go)
+	h.add_theme_constant_override("separation", 20); v.add_theme_constant_override("separation", 14)
+	var chip := Button.new(); chip.custom_minimum_size = Vector2(400, 148); h.add_child(chip)
+	Kit.skin(chip, Kit.CARD, Kit.PRESS, 42)
+	var ch := HBoxContainer.new(); ch.mouse_filter = Control.MOUSE_FILTER_IGNORE; chip.add_child(ch)
+	ch.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); ch.offset_left = 34; ch.offset_right = -28
+	var cl := Kit.text("Cavadinha", 42); cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; ch.add_child(cl)
+	var tg := Kit.Toggle.new(aim_chip); ch.add_child(tg)
+	chip.pressed.connect(func(): aim_chip = not aim_chip; tg.flip(aim_chip); _draw_aim())
+	var go := _button("Chutar", _shoot_aim, true); go.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(go)
 	if size.y > size.x:
 		p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-		p.offset_left = 30; p.offset_right = -30; p.offset_top = -420; p.offset_bottom = -40
+		p.offset_left = 30; p.offset_right = -30; p.offset_top = -30; p.offset_bottom = -30; p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	else:
 		p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		p.offset_left = -690; p.offset_right = -30; p.offset_top = -400; p.offset_bottom = -30
+		p.offset_left = -790; p.offset_right = -30; p.offset_top = -30; p.offset_bottom = -30; p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	hint_label.text = ""
 	_draw_aim()
 
@@ -570,7 +767,7 @@ func _next() -> void:
 			var v := _panel(760)
 			v.add_child(_label({1:"VITÓRIA!", -1:"DERROTA", 2:"EMPATE"}[w], 90, YELLOW))
 			v.add_child(_label("%s %d x %d %s" % [cfg.d.home, me.count(true), cpu.count(true), cfg.d.away], 44))
-			v.add_child(_button("Jogar de novo", start.bind("shootout")))
+			v.add_child(_button("Jogar de novo", start.bind("shootout"), true))
 			v.add_child(_button("Menu", show_menu))
 			return
 		cpu_turn = not cpu_turn
@@ -580,7 +777,7 @@ func _next() -> void:
 		v.add_child(_label("Fim da série", 72, YELLOW))
 		v.add_child(_label("%d gols em %d cobranças (%d%%)" % [goals, me.size(), roundi(100.0 * goals / me.size())], 42))
 		if cfg.d.tr_targets: v.add_child(_label("No alvo: %d" % hits, 42))
-		v.add_child(_button("Repetir", start.bind("training")))
+		v.add_child(_button("Repetir", start.bind("training"), true))
 		v.add_child(_button("Mudar opções", show_training))
 		v.add_child(_button("Menu", show_menu))
 		return
@@ -731,8 +928,8 @@ func _test_navigation() -> void:
 	show_menu(); show_settings()
 	for i in 3: await get_tree().process_frame
 	var before: String = str(cfg.d)
-	# arrasta para cima começando sobre uma lista de opções
-	var option: Control = scroller.find_children("*", "OptionButton", true, false)[3]
+	# arrasta para cima começando sobre uma linha tocável
+	var option: Control = scroller.find_child("wind", true, false)
 	var at := option.get_global_rect().get_center()
 	_touch(at, true)
 	for i in 12:
@@ -742,8 +939,27 @@ func _test_navigation() -> void:
 		get_viewport().push_input(e, true)
 		await get_tree().process_frame
 	_touch(at + Vector2(0, -360), false)
-	print("ROLAGEM ", scroller.scroll_vertical, " opções abertas: ", option.get_popup().visible)
-	assert(scroller.scroll_vertical > 100 and not option.get_popup().visible and str(cfg.d) == before)
+	print("ROLAGEM ", scroller.scroll_vertical, " painel aberto: ", sheet != null)
+	assert(scroller.scroll_vertical > 100 and sheet == null and str(cfg.d) == before)
+	# toque simples: chave liga e desliga, lista abre o painel e a escolha é salva
+	scroller.scroll_vertical = 0
+	for i in 40: await get_tree().process_frame
+	var tap := func(n: Control):
+		var c := n.get_global_rect().get_center()
+		_touch(c, true); await get_tree().process_frame; _touch(c, false)
+		for i in 3: await get_tree().process_frame
+	await tap.call(scroller.find_child("wind", true, false)); assert(cfg.d.wind)
+	await tap.call(scroller.find_child("wind", true, false)); assert(not cfg.d.wind)
+	await tap.call(scroller.find_child("difficulty", true, false)); assert(sheet != null)
+	await tap.call(sheet.find_child("op2", true, false)); assert(sheet == null and cfg.d.difficulty == 2)
+	_save_value("difficulty", 1)
+	await tap.call(scroller.find_child("kicks", true, false)); assert(sheet != null)
+	_back(); assert(sheet == null and state == "settings")
+	for f in [show_training, show_teams, show_update]:
+		show_menu(); f.call()
+		for i in 3: await get_tree().process_frame
+		_back(); assert(state == "menu")
+	print("TOQUES OK"); show_settings()
 	_back(); assert(state == "menu" and pause_box == null)
 	show_update(); _back(); assert(state == "menu")
 	_back(); assert(pause_box != null); _back(); assert(pause_box == null and state == "menu")
@@ -791,10 +1007,13 @@ func _shots() -> void:
 	cam.fov = 34.0; cam.position = Vector3(0, 1.45, 14.9); cam.look_at(Vector3(0, 1.05, 11.6))
 	ball.position = Vector3(0.6, 0.11, 12.0)
 	await _save(dir + "/" + kind + "_jogador.png")
-	ui.visible = true; reset_kick(); show_menu()
-	await _save(dir + "/" + kind + "_menu.png")
-	show_training()
-	await _save(dir + "/" + kind + "_treino.png")
-	_clear()
-	await _save(dir + "/" + kind + "_fundo.png")
+	ui.visible = true
+	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update]]:
+		f[1].call()
+		for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
+		await _save(dir + "/" + kind + "_" + f[0] + ".png")
+	show_settings(); _open_sheet("Goleiro", ["Fácil","Médio","Difícil"], 1, func(_i): pass)
+	for i in 6: await get_tree().process_frame
+	await get_tree().create_timer(0.4).timeout
+	await _save(dir + "/" + kind + "_painel.png")
 	get_tree().quit()

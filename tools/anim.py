@@ -176,6 +176,14 @@ def build(C):
     head2=make(hp(0,-.05),lean(9),lean(17),A((.78,.36,.50),(-.62,.62,.05),(-.78,.36,.50),(.62,.62,.05)),st,lean(34,8))
     clips.append(spline('regret',[(0,stand),(.5,head_),(1.2,head2),(2.4,head_)]))
 
+    # postura de apresentação (tela de times): em pé, respirando
+    g_=[];r_=[]; n=4*FPS
+    for i in range(n+1):
+        a=2*np.pi*i/n; q,w=np.sin(2*a),np.sin(a)
+        g,r=make(hp(.012*w,-.012,0),lean(1,0,.8*w),lean(-2+1.2*q,2*w),A((.30,-1,-.04-.02*q),(.10,-1,.26),(-.30,-1,-.04-.02*q),(-.10,-1,.26)),st,lean(-1,7*w))
+        g_.append(g); r_.append(r)
+    clips.append(clip('pose',g_,r_))
+
     # espelhos
     M_=np.diag([-1,1,1.]); sw=[bi[b[:-1]+('R' if b[-1]=='L' else 'L')] if b[-2:] in('.L','.R') else bi[b] for b in bones]
     d=next(c for c in clips if c['name']=='dive_l'); q=d['quat'][:,sw]*[1,-1,-1,1]
