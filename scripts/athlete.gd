@@ -1,7 +1,7 @@
 extends Node3D
 ## Atleta animado por ossos. Malha, ossos e animações vêm de assets/player.bin (tools/make_players.py).
 ## Os ossos são calculados aqui e aplicados no vertex shader (shaders/bones.gdshaderinc), sem Skeleton3D:
-## o esqueleto do motor falha em alguns celulares (app fecha ao abrir ou o corpo fica invisível).
+## há relatos de falha do esqueleto do motor em alguns celulares Android.
 static var data := {}
 var pivot := Node3D.new()
 var skel := Node3D.new()
@@ -55,7 +55,9 @@ static func _v4(f: FileAccess, n: int) -> PackedVector4Array: return _packed(f, 
 
 static func _load() -> void:
 	var f := FileAccess.open("res://assets/player.bin", FileAccess.READ)
-	assert(f.get_32() == 3)
+	# leitura fora de assert(): no APK (modo release) o Godot remove o assert com tudo que há dentro
+	var format := f.get_32()
+	if format != 3: push_error("player.bin em formato inesperado: %d" % format); return
 	var nb := f.get_32(); var ns := f.get_32()
 	var names: Array = []; var parents: Array = []; var joints: Array = []
 	for i in nb:
