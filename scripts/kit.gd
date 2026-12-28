@@ -72,7 +72,7 @@ static func group(parent: Container, title := "") -> VBoxContainer:
 		var m := MarginContainer.new(); m.add_theme_constant_override("margin_left", 16)
 		m.add_child(text(title, 38, MUTED, "bold")); outer.add_child(m)
 	var p := PanelContainer.new(); p.add_theme_stylebox_override("panel", box(CARD, 52)); outer.add_child(p)
-	p.mouse_filter = Control.MOUSE_FILTER_PASS; p.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	p.mouse_filter = Control.MOUSE_FILTER_PASS
 	var v := stack(0); p.add_child(v)
 	return v
 
@@ -82,7 +82,7 @@ static func row(parent: VBoxContainer, id: String, icon_name: String, title: Str
 		var line := ColorRect.new(); line.color = LINE; line.custom_minimum_size.y = 3
 		line.mouse_filter = Control.MOUSE_FILTER_IGNORE; parent.add_child(line)
 	var b := Button.new(); b.name = id; b.custom_minimum_size.y = 156; b.mouse_filter = Control.MOUSE_FILTER_PASS
-	skin(b, Color(CARD, 0.0), PRESS); b.pressed.connect(cb); parent.add_child(b)
+	skin(b, Color(CARD, 0.0), PRESS, 50); b.pressed.connect(cb); parent.add_child(b)
 	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 34); h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	b.add_child(h); h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); h.offset_left = 44; h.offset_right = -44
 	if icon_name != "": h.add_child(icon(icon_name))

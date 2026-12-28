@@ -17,27 +17,37 @@ var queue_name := ""
 var queue_fade := 0.0
 var last_q: Array[Quaternion] = []
 var last_root := Vector3.ZERO
+var body: MeshInstance3D
+var dressed: Array = []
+static var lite := false       # uniforme sem relevo, para aparelhos que não aceitam o completo
+static var hair := true
+static var noise: ImageTexture
+
+static func _noise() -> ImageTexture:
+	if noise == null:
+		var n := FastNoiseLite.new(); n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = 0.022; n.fractal_octaves = 2; n.seed = 5
+		var img := n.get_seamless_image(256, 256); img.generate_mipmaps()
+		noise = ImageTexture.create_from_image(img)
+	return noise
+
+static func _shader() -> Shader:
+	var s: Shader = load("res://shaders/athlete.gdshader")
+	if not lite: return s
+	var simple := Shader.new(); simple.code = s.code.replace("//LITE", "#define LITE"); return simple
 
 static func _text(f: FileAccess) -> String:
 	return f.get_buffer(f.get_32()).get_string_from_utf8()
 
-static func _v3(f: FileAccess, n: int) -> PackedVector3Array:
-	var a := f.get_buffer(n * 12).to_float32_array()
-	var out := PackedVector3Array(); out.resize(n)
-	for i in n: out[i] = Vector3(a[i*3], a[i*3+1], a[i*3+2])
-	return out
+## lê vetores em bloco, sem laço: abre bem mais rápido no celular
+static func _packed(f: FileAccess, type: int, n: int, stride: int) -> Variant:
+	var head := PackedByteArray(); head.resize(8); head.encode_u32(0, type); head.encode_u32(4, n)
+	head.append_array(f.get_buffer(n * stride))
+	return bytes_to_var(head)
 
-static func _v2(f: FileAccess, n: int) -> PackedVector2Array:
-	var a := f.get_buffer(n * 8).to_float32_array()
-	var out := PackedVector2Array(); out.resize(n)
-	for i in n: out[i] = Vector2(a[i*2], a[i*2+1])
-	return out
-
-static func _v4(f: FileAccess, n: int) -> PackedVector4Array:
-	var a := f.get_buffer(n * 16).to_float32_array()
-	var out := PackedVector4Array(); out.resize(n)
-	for i in n: out[i] = Vector4(a[i*4], a[i*4+1], a[i*4+2], a[i*4+3])
-	return out
+static func _v3(f: FileAccess, n: int) -> PackedVector3Array: return _packed(f, TYPE_PACKED_VECTOR3_ARRAY, n, 12)
+static func _v2(f: FileAccess, n: int) -> PackedVector2Array: return _packed(f, TYPE_PACKED_VECTOR2_ARRAY, n, 8)
+static func _v4(f: FileAccess, n: int) -> PackedVector4Array: return _packed(f, TYPE_PACKED_VECTOR4_ARRAY, n, 16)
 
 static func _load() -> void:
 	var f := FileAccess.open("res://assets/player.bin", FileAccess.READ)
@@ -80,16 +90,36 @@ func _ready() -> void:
 		skel.set_bone_rest(i, Transform3D(Basis(), j - (data.joints[p] if p >= 0 else Vector3.ZERO)))
 		skin.add_bind(i, Transform3D(Basis(), -j))
 	skel.reset_bone_poses()
-	var mi := MeshInstance3D.new(); mi.mesh = data.mesh; skel.add_child(mi)
+	var mi := MeshInstance3D.new(); mi.mesh = data.mesh; skel.add_child(mi); body = mi
 	mi.skin = skin; mi.skeleton = NodePath("..")
 	mi.custom_aabb = AABB(Vector3(-3,-1.5,-4), Vector3(6,5,8))
-	for s in data.parts.size():
-		var m := ShaderMaterial.new(); m.shader = load("res://shaders/hair.gdshader" if data.parts[s] == 5 else "res://shaders/athlete.gdshader")
-		m.set_shader_parameter("part", data.parts[s])
-		mi.set_surface_override_material(s, m); mats.append(m)
+	use_materials()
 	last_q.resize(data.names.size()); last_q.fill(Quaternion.IDENTITY)
 
+func use_materials() -> void:
+	mats.clear()
+	var shader := _shader()
+	for s in data.parts.size():
+		var m := ShaderMaterial.new(); m.shader = shader
+		if data.parts[s] == 5:
+			if hair: m.shader = load("res://shaders/hair.gdshader")
+			else: # sem camadas: usa um material totalmente invisível
+				var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				off.albedo_color = Color(0,0,0,0); body.set_surface_override_material(s, off); continue
+		m.set_shader_parameter("part", data.parts[s]); m.set_shader_parameter("noise", _noise())
+		body.set_surface_override_material(s, m); mats.append(m)
+
+func show_hair(on: bool) -> void:
+	var i: int = data.parts.find(5)
+	if on:
+		use_materials()
+		if not dressed.is_empty(): callv("dress", dressed)
+	else:
+		var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		off.albedo_color = Color(0,0,0,0); body.set_surface_override_material(i, off)
+
 func dress(shirt: Color, shorts: Color, socks: Color, keeper := false, skin := Color(0.55,0.33,0.22), number := 10) -> void:
+	dressed = [shirt, shorts, socks, keeper, skin, number]
 	var trim := Color(0.93,0.93,0.95) if shirt.v < 0.8 or shirt.s > 0.5 else Color(0.06,0.08,0.18)
 	var values := {"skin": skin, "shirt": shirt, "shorts": shorts, "socks": socks, "trim": trim,
 		"number": number, "keeper": keeper, "hair_length": 0.006 if keeper else 0.013,

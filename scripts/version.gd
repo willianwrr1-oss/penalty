@@ -1,5 +1,5 @@
 extends RefCounted
 ## O workflow lê NAME daqui. Troque para lançar versão nova.
-const NAME := "0.4.0"
+const NAME := "0.4.1"
 const REPO := "willianwrr1-oss/penalty"
-const NOTES := "Menu novo em cartões com o estádio ao vivo, configurações em grupos, tela de times e cores, placar estilo transmissão e controles de chute mais claros."
+const NOTES := "Correção do travamento ao abrir: uniforme e torcida mais leves, carregamento em etapas e modo protegido."

@@ -1,4 +1,5 @@
 shader_type spatial;
+//LITE
 #include "res://shaders/athlete_marks.gdshaderinc"
 uniform vec4 skin : source_color;
 uniform vec4 shirt : source_color;
@@ -15,14 +16,10 @@ void vertex(){
  r=vec3(UV.x, UV.y, UV2.x); extra=UV2.y;
  if(part==6 && keeper){ VERTEX+=NORMAL*0.009; }
 }
-// ruído com hash inteiro: contínuo entre células em qualquer GPU
-float hi(ivec3 c){ uint n=uint(c.x+512)*1619u+uint(c.y+512)*31337u+uint(c.z+512)*6971u; n=(n<<13u)^n; n=n*(n*n*15731u+789221u)+1376312589u; return float(n&0xffffu)/65535.0; }
-float h(vec3 p){ return hi(ivec3(p)); }
-float vn(vec3 p){ ivec3 i=ivec3(floor(p)); vec3 f=fract(p); f=f*f*f*(f*(f*6.0-15.0)+10.0);
- float a=mix(mix(hi(i),hi(i+ivec3(1,0,0)),f.x),mix(hi(i+ivec3(0,1,0)),hi(i+ivec3(1,1,0)),f.x),f.y);
- float b=mix(mix(hi(i+ivec3(0,0,1)),hi(i+ivec3(1,0,1)),f.x),mix(hi(i+ivec3(0,1,1)),hi(i+ivec3(1,1,1)),f.x),f.y);
- return mix(a,b,f.z); }
-float folds(vec3 p){ return vn(vec3(p.x*1.1+p.y*0.7,p.y*0.6-p.x*0.5,p.z*1.0))*0.65+vn(vec3(p.x*2.6-p.y*0.9,p.y*1.5,p.z*2.2))*0.25; }
+// ruído pronto em textura: uma leitura no lugar de dezenas de contas por ponto da tela
+uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
+float vn(vec3 p){ return texture(noise,vec2(p.x+p.z*0.6,p.y+p.z*0.2)*0.11).r; }
+float folds(vec3 p){ return texture(noise,vec2(p.x*0.12+p.y*0.05+p.z*0.10,p.y*0.055-p.x*0.03)).r; }
 float box(vec2 p, vec2 c, vec2 s){ vec2 d=abs(p-c); return step(d.x,s.x)*step(d.y,s.y); }
 float digit(vec2 p, int d){
  const int SEG[10]={63,6,91,79,102,109,125,7,127,111};
@@ -49,7 +46,6 @@ void fragment(){
  else if(part==6){ z=keeper?6:0; }
  else z=part;
  vec3 c=skin.rgb; float rough=0.55; float spec=0.3;
- float grain=h(floor(r*38.0));
  if(z==0){
   c*=0.92+0.12*vn(r*4.0); rough=0.48+0.10*vn(r*9.0);
   if(part==0 && r.z>EYE_Z-0.25){
@@ -63,7 +59,7 @@ void fragment(){
   }
  } else if(z==1){
   c=shirt.rgb*(0.96+0.06*step(0.5,fract(r.x*4.0))); rough=0.82; spec=0.2;
-  cloth=0.34; bump=folds(r); c*=0.90+0.16*bump;
+  cloth=0.13; bump=folds(r); c*=0.90+0.16*bump;
   if(part<2){
    c=mix(c,trim.rgb,step(collar-0.22,r.y)*step(ax,0.85));
    if(r.z<-0.2){
@@ -76,7 +72,7 @@ void fragment(){
   } else if(!keeper) { c=mix(c,trim.rgb,step(r.y,SLEEVE_Y+0.2)); }
  } else if(z==2){
   c=shorts.rgb; rough=0.8; spec=0.2;
-  cloth=0.40; bump=folds(r*1.25); c*=0.90+0.16*bump;
+  cloth=0.12; bump=folds(r*1.25); c*=0.90+0.16*bump;
   c=mix(c,trim.rgb*0.8,step(1.5,ax)*step(abs(r.z),0.22));
   c*=mix(1.0,0.72,step(WAIST_Y-0.22,r.y));
  } else if(z==3){
@@ -99,7 +95,7 @@ void fragment(){
    rough+=0.12*vn(vec3(r.x*9.0,r.y*9.0,r.z*30.0));
   }
  } else if(z==5){
-  c=vec3(0.030,0.020,0.014)*(part==5 ? 0.35+extra*1.5 : 0.35); rough=0.7; spec=0.15;
+  c=vec3(0.030,0.020,0.014)*(part==5 ? 0.35 : 0.35); rough=0.7; spec=0.15;
  } else if(z==6){
   c=vec3(0.7,0.73,0.76); rough=0.6;
  } else if(z==8){
@@ -110,10 +106,12 @@ void fragment(){
  ALBEDO=c; ROUGHNESS=rough; SPECULAR=spec;
  RIM=0.12; RIM_TINT=0.6;
  // relevo das dobras: gradiente do ruído no espaço do corpo em repouso
+#ifndef LITE
  if(cloth>0.0){
-  const float e=0.06; float h0=folds(r);
+  const float e=0.12; float h0=folds(r);
   vec3 g=vec3(folds(r+vec3(e,0,0)),folds(r+vec3(0,e,0)),folds(r+vec3(0,0,e)))-h0;
   g=mat3(VIEW_MATRIX)*mat3(MODEL_MATRIX)*g/e;
   NORMAL=normalize(NORMAL-(g-NORMAL*dot(g,NORMAL))*cloth);
  }
+#endif
 }

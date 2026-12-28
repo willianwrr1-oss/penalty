@@ -6,6 +6,7 @@ const Updater := preload("res://scripts/updater.gd")
 const Sfx := preload("res://scripts/sfx.gd")
 const V := preload("res://scripts/version.gd")
 const Kit := preload("res://scripts/kit.gd")
+const Boot := preload("res://scripts/boot.gd")
 const SPOT := Vector3(0, 0.11, 11)
 const COLORS := [["Amarelo", Color("e8b81c")], ["Azul", Color("1747a6")], ["Vermelho", Color("b32018")],
 	["Branco", Color("e8eaee")], ["Verde", Color("0f7a3c")], ["Preto", Color("15171c")]]
@@ -59,9 +60,13 @@ var window: Control
 var sheet: Control
 var board: VBoxContainer
 var wide := false
+var boot := Boot.new()
+var env: Environment
 
 func _ready() -> void:
 	cfg.load_file()
+	boot.open(V.NAME); world.simple_pitch = not boot.has("pitch")
+	Athlete.lite = not boot.has("athletes"); Athlete.hair = boot.has("hair")
 	add_child(world); add_child(keeper); add_child(kicker); add_child(cam); add_child(up); add_child(sfx)
 	var s := SphereMesh.new(); s.radius = 0.11; s.height = 0.22; s.radial_segments = 48; s.rings = 24
 	var bm := ShaderMaterial.new(); bm.shader = load("res://shaders/ball.gdshader")
@@ -85,7 +90,43 @@ func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.has("--shots"): _shots(); return
 	if args.has("--selftest"): _selftest(); return
+	_start_up()
+
+## abre em etapas: a tela aparece na hora e cada parte pesada entra num quadro próprio
+func _start_up() -> void:
+	_clear(); state = "loading"
+	var bg := ColorRect.new(); bg.color = Kit.BG; root.add_child(bg); bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var cc := CenterContainer.new(); root.add_child(cc); cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var v := Kit.stack(10); cc.add_child(v)
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 26); v.add_child(h)
+	h.add_child(Kit.text("PÊNALTI", 130, Color.WHITE, "title")); h.add_child(Kit.text("PRO", 130, YELLOW, "title"))
+	var info := Kit.text("Carregando", 42, Kit.MUTED); info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; v.add_child(info)
+	world.visible = false; keeper.visible = false; kicker.visible = false; ball.visible = false
+	for c in world.crowd: c.visible = false
+	var glow := env.glow_enabled; env.glow_enabled = false
+	var msaa := get_viewport().msaa_3d; get_viewport().msaa_3d = Viewport.MSAA_DISABLED
+	await _drawn()
+	var steps := [["pitch", "Preparando o gramado", func(): world.visible = true; ball.visible = true],
+		["crowd", "Enchendo a arquibancada", func():
+			for c in world.crowd: c.visible = true],
+		["athletes", "Chamando os jogadores", func(): kicker.visible = true; keeper.visible = true; _show_hair(false)],
+		["hair", "Últimos ajustes", func(): _show_hair(true)],
+		["effects", "Acendendo os refletores", func(): env.glow_enabled = glow; get_viewport().msaa_3d = msaa]]
+	for s in steps:
+		if s[0] in ["crowd", "effects"] and not boot.has(s[0]): continue
+		boot.mark(s[0]); info.text = s[1]; await _drawn()
+		s[2].call(); await _drawn()
+	boot.mark("menu")
 	show_intro()
+	# só considera a abertura bem-sucedida depois de alguns segundos rodando
+	await get_tree().create_timer(9.0).timeout
+	boot.mark("ok")
+
+func _drawn() -> void:
+	for i in 2: await RenderingServer.frame_post_draw
+
+func _show_hair(on: bool) -> void:
+	for a in [keeper, kicker]: a.show_hair(on)
 
 # ---------- aparência ----------
 func _style(bg: Color, radius := 28) -> StyleBoxFlat:
@@ -148,9 +189,12 @@ func _anchored(node: Control, preset: int, top: float, bottom: float) -> void:
 # ---------- navegação ----------
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST: _back()
+	# sair ou trocar de app não é travamento
+	if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST] and boot.stage != "ok" and is_inside_tree(): boot.mark("ok")
 
 ## botão/gesto "voltar" do Android: fecha o que está aberto e volta uma tela
 func _back() -> void:
+	if state == "loading": return
 	if sheet: _close_sheet(); return
 	if pause_box: _close_pause(); return
 	match state:
@@ -180,7 +224,9 @@ func apply_settings() -> void:
 	Engine.max_fps = d.fps
 	var vp := get_viewport()
 	vp.scaling_3d_scale = [0.6, 0.8, 1.0][d.quality]
-	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][d.quality]
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][d.quality] if boot.has("effects") else Viewport.MSAA_DISABLED
+	env = world.env; env.glow_enabled = boot.has("effects") and d.quality > 0
+	for c in world.crowd: c.visible = boot.has("crowd")
 	world.sun.shadow_enabled = d.quality > 0
 	world.blades.visible = d.quality == 2
 	world.rain.emitting = d.rain
@@ -303,7 +349,7 @@ func show_menu() -> void:
 	pair.add_child(_tile("shirt", "Times\ne cores", show_teams))
 	var g := Kit.group(side); var r := Kit.row(g, "update", "down", "Atualizar o app", show_update)
 	r.get_child(0).modulate = YELLOW; r.get_parent().custom_minimum_size.y = 190
-	r.add_child(Kit.text("Versão " + V.NAME, 38, Kit.MUTED))
+	r.add_child(Kit.text("Versão " + V.NAME if boot.skip.is_empty() else "Modo protegido", 38, Kit.MUTED if boot.skip.is_empty() else YELLOW))
 
 func _tile(icon: String, title: String, cb: Callable) -> Button:
 	var b := Button.new(); b.custom_minimum_size.y = 360; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -456,6 +502,11 @@ func show_update() -> void:
 	Kit.row(g, "version", "down", "Versão instalada", func(): pass).add_child(Kit.text(V.NAME, 46, Kit.MUTED))
 	one.add_child(Kit.text("Novidades desta versão", 38, Kit.MUTED, "bold"))
 	var n := Kit.text(V.NOTES, 44, Color("dde5f5")); n.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(n)
+	if not boot.skip.is_empty():
+		one.add_child(Kit.text("Modo protegido", 38, YELLOW, "bold"))
+		var w := Kit.text("O jogo fechou ao abrir e desligou: %s. Envie esta tela ao desenvolvedor." % boot.summary(), 44, Color("dde5f5"))
+		w.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(w)
+		one.add_child(_button("Tentar com tudo ligado", func(): boot.reset(); _ask("Feche e abra o jogo de novo.", "Fechar agora", func(): get_tree().quit())))
 	upd_label = Kit.text("", 44, YELLOW, "bold"); upd_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(upd_label)
 	upd_button = _button("Atualizar agora", up.install, true); upd_button.visible = false; v.add_child(upd_button)
 	v.add_child(_button("Verificar agora", up.check))

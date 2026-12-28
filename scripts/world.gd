@@ -5,6 +5,10 @@ var sun := DirectionalLight3D.new()
 var blades := MultiMeshInstance3D.new()
 var rain := CPUParticles3D.new()
 var turf := CPUParticles3D.new()
+var crowd: Array = []
+var env: Environment
+var pitch: MeshInstance3D
+var simple_pitch := false
 var crowd_mat := ShaderMaterial.new()
 
 func _ready() -> void:
@@ -32,7 +36,7 @@ func _environment() -> void:
 	sky_mat.ground_horizon_color = Color(0.05,0.07,0.12)
 	sky_mat.ground_bottom_color = Color(0.01,0.02,0.02)
 	var sky := Sky.new(); sky.sky_material = sky_mat
-	var e := Environment.new()
+	var e := Environment.new(); env = e
 	e.background_mode = Environment.BG_SKY; e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color(0.45,0.52,0.7); e.ambient_light_energy = 0.45
@@ -57,7 +61,7 @@ func _environment() -> void:
 func _pitch() -> void:
 	var p := PlaneMesh.new(); p.size = Vector2(140,100)
 	var s := ShaderMaterial.new(); s.shader = load("res://shaders/grass.gdshader")
-	put(p, s, Vector3(0,0,20))
+	pitch = put(p, mat(Color(0.05,0.14,0.03), 0.95) if simple_pitch else s, Vector3(0,0,20))
 
 func _post(a: Vector3, b: Vector3, r: float, m: Material) -> void:
 	var c := CylinderMesh.new(); c.top_radius = r; c.bottom_radius = r; c.height = a.distance_to(b)
@@ -119,11 +123,12 @@ func _person() -> ArrayMesh:
 	tube.call([[Vector3(0,0.53,-0.01),0.10,0.11],[Vector3(0,0.61,-0.01),0.07,0.08],[Vector3(0,0.63,-0.01),0.0,0.0]], 2.0, 6)
 	for sx in [-1.0, 1.0]:
 		tube.call([[Vector3(sx*0.22,0.27,0),0.05,0.05],[Vector3(sx*0.27,0.0,0.03),0.045,0.045],[Vector3(sx*0.20,-0.16,0.16),0.035,0.035]], 3.0, 4)
+	st.index()
 	return st.commit()
 
 func _stands() -> void:
 	var rng := RandomNumberGenerator.new(); rng.seed = 7
-	var bt: Array = []; var bc: Array = []
+	var seats: Array = [[[],[]],[[],[]],[[],[]]]
 	var shirts := [Color("c9a227"),Color("1d4f91"),Color("a8322a"),Color("d8dbe2"),Color("20242c"),Color("2c6e49")]
 	var concrete := mat(Color(0.09,0.1,0.13), 0.95)
 	for side in [0,1,2]:
@@ -142,9 +147,11 @@ func _stands() -> void:
 				var p := Vector3(x,y,-depth)
 				if side > 0: p = Vector3((-1.0 if side == 1 else 1.0)*(depth+20.0), y, x)
 				p += Vector3(rng.randf_range(-0.07,0.07), rng.randf_range(-0.05,0.12), 0)
-				bt.append(Transform3D(Basis(Vector3.UP, [0.0, PI/2, -PI/2][side] + rng.randf_range(-0.3,0.3)), p)); bc.append(shirts[rng.randi()%shirts.size()]*rng.randf_range(0.08,0.40))
+				seats[side][0].append(Transform3D(Basis(Vector3.UP, [0.0, PI/2, -PI/2][side] + rng.randf_range(-0.3,0.3)), p)); seats[side][1].append(shirts[rng.randi()%shirts.size()]*rng.randf_range(0.08,0.40))
 	crowd_mat.shader = load("res://shaders/crowd.gdshader")
-	_multi(_person(), bt, bc, crowd_mat)
+	# uma malha por arquibancada: a que está fora da câmera não é desenhada
+	var person := _person()
+	for q in seats: crowd.append(_multi(person, q[0], q[1], crowd_mat))
 	put(box(Vector3(70,1.4,0.3)), concrete, Vector3(0,0.3,-7.6))
 	put(box(Vector3(74,0.5,8)), mat(Color(0.05,0.06,0.09),0.6), Vector3(0,15.2,-27))
 	put(box(Vector3(74,0.10,0.10)), mat(Color(0.7,0.8,1.0),0.5,1.2), Vector3(0,14.9,-23))
