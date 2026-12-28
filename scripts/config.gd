@@ -1,0 +1,17 @@
+extends RefCounted
+## Configurações salvas em user://config.cfg
+const PATH := "user://config.cfg"
+var d := {"difficulty":1, "kicks":5, "sudden":true, "wind":false, "rain":false,
+	"sensitivity":1.0, "chip":false, "aim_help":true, "orientation":0, "quality":2,
+	"fps":60, "sound":true, "vibration":true, "home":"Azul FC", "away":"Vermelho SC",
+	"home_color":1, "away_color":2, "update_auto":true, "ignored":0}
+
+func load_file() -> void:
+	var c := ConfigFile.new()
+	if c.load(PATH) != OK: return
+	for k in d: d[k] = c.get_value("app", k, d[k])
+
+func save_file() -> void:
+	var c := ConfigFile.new()
+	for k in d: c.set_value("app", k, d[k])
+	c.save(PATH)
