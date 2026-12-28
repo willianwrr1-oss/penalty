@@ -3,10 +3,13 @@
 Jogo de cobrança de pênalti em Godot 4.4, para Android.
 
 ## Primeiro APK
-1. Crie o repositório **público** `penalti-pro` na conta `willianwrr1-oss`, branch `main`.
+1. Use o repositório **público** `willianwrr1-oss/penalty` (a Release sai do branch padrão).
 2. Envie todo o conteúdo desta pasta. A pasta oculta `.github` pode não subir pelo navegador: nesse caso, crie
    `.github/workflows/apk.yml` em "Add file > Create new file" e cole o conteúdo.
 3. Em Actions, aguarde "Gerar APK". O arquivo `Penalti-Pro.apk` aparece em Releases.
+
+## Controles
+"Mira com seta": toque ou arraste no gol, ajuste Efeito e Força e toque em CHUTAR. "Deslize" é a alternativa, em Configurações.
 
 Outro nome de repositório: ajuste `REPO` em `scripts/version.gd`.
 

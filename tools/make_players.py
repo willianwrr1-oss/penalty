@@ -1,14 +1,20 @@
 """Gera assets/player.bin a partir do corpo CC0 do MakeHuman (malha, ossos e pesos)."""
 import json, struct, numpy as np, os
 H = os.path.dirname(os.path.abspath(__file__))
-V, F, g = [], [], None
+V, F, E, g = [], [], [], None
 for l in open(H+'/base.obj'):
     p = l.split()
     if not p: continue
     if p[0]=='v': V.append([float(x) for x in p[1:4]])
     elif p[0]=='g': g = p[1]
     elif p[0]=='f' and g=='body': F.append([int(x.split('/')[0])-1 for x in p[1:]])
+    elif p[0]=='f' and g in ('helper-l-eye','helper-r-eye'): E.append([int(x.split('/')[0])-1 for x in p[1:]])
 V = np.array(V)
+# morfologia masculina atlética (alvos CC0 do MakeHuman)
+for name, k in (('african-male-young',1.0), ('universal-male-young-maxmuscle-averageweight',0.55)):
+    for l in open(H+'/'+name+'.target'):
+        q = l.split()
+        if len(q)==4 and q[0].isdigit(): V[int(q[0])] += k*np.array([float(x) for x in q[1:]])
 S = json.load(open(H+'/default.mhskel')); W = json.load(open(H+'/default_weights.mhw'))['weights']
 J = {n: V[i].mean(0) for n,i in S['joints'].items()}
 B = S['bones']; names = list(B)
@@ -23,6 +29,35 @@ w = np.zeros((len(V), len(names)))
 for b, lst in W.items():
     for i, x in lst: w[i, names.index(b)] = x
 w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
+def split(f): return [(f[0],f[1],f[2])] + ([(f[0],f[2],f[3])] if len(f)==4 else [])
+def loop(V, w, T):
+    """Uma subdivisão de Loop: silhueta mais lisa, pesos interpolados."""
+    edges = {}
+    for a,b,c in T:
+        for u,v,o in ((a,b,c),(b,c,a),(c,a,b)): edges.setdefault((min(u,v),max(u,v)),[]).append(o)
+    n = len(V); nb = {}; border = {}
+    for (u,v),o in edges.items():
+        nb.setdefault(u,[]).append(v); nb.setdefault(v,[]).append(u)
+        if len(o)==1: border.setdefault(u,[]).append(v); border.setdefault(v,[]).append(u)
+    newV = V.copy(); ev = []; ew = []; mid = {}
+    for i,l in nb.items():
+        if i in border: newV[i] = 0.75*V[i] + 0.125*V[border[i][:2]].sum(0)
+        else:
+            k = len(l); beta = 3/16 if k==3 else 3/(8*k)
+            newV[i] = (1-k*beta)*V[i] + beta*V[l].sum(0)
+    for (u,v),o in edges.items():
+        mid[(u,v)] = n+len(ev)
+        ev.append(0.375*(V[u]+V[v]) + 0.125*(V[o[0]]+V[o[1]]) if len(o)==2 else 0.5*(V[u]+V[v]))
+        ew.append(0.5*(w[u]+w[v]))
+    m = lambda a,b: mid[(min(a,b),max(a,b))]
+    out = []
+    for a,b,c in T:
+        ab,bc,ca = m(a,b),m(b,c),m(c,a)
+        out += [(a,ab,ca),(ab,b,bc),(ca,bc,c),(ab,bc,ca)]
+    return np.vstack([newV,ev]), np.vstack([w,ew]), out
+body_tris = [t for f in F for t in split(f)]
+eye_tris = [t for f in E for t in split(f)]
+V, w, body_tris = loop(V, w, body_tris)
 def unit(v): v=np.array(v,float); return v/np.linalg.norm(v)
 def align(a,b):
     a,b=unit(a),unit(b); v=np.cross(a,b); c=a@b
@@ -63,36 +98,27 @@ POSES = [
  ('back',  limbs((.9,-.2,.35),(.8,.1,.55),(-.6,-.5,-.6),(-.5,-.4,-.7),(.1,-1,.18),(0,-1,-.2),(-.1,-.65,-.75),(0,.15,-1)), lean(14)),
  ('kick',  limbs((.9,-.35,-.2),(.7,-.2,.4),(-.7,-.5,-.5),(-.6,-.5,-.6),(.12,-1,-.12),(0,-1,-.2),(.1,-.55,.83),(.08,-.35,.94)), lean(-8)),
 ]
-body = sorted({i for f in F for i in f})
-tris = []
-for f in F:
-    tris.append((f[0],f[1],f[2]))
-    if len(f)==4: tris.append((f[0],f[2],f[3]))
-tris = np.array(tris)
+body = sorted({i for t in body_tris for i in t})
+tris = np.array(body_tris + eye_tris)
+NBODY = len(body_tris)
 rest = pose(POSES[0][1])
 dom = [names[k].split('.')[0] for k in w.argmax(1)]
 hy = tail['head'][1]; chin = head['head'][1]
 eyeY = (head['eye.L'][1]); zmid = head['head'][2]
 knee = head['lowerleg01.L'][1]; hip = head['upperleg01.L'][1]; elbow=head['lowerarm01.L']; wr=head['wrist.L']
-MATS = ['skin','shirt','shorts','socks','boots','hair','hands','arms']
+MATS = ['skin','shirt','shorts','socks','boots','hair','hands','arms','eyes']
 def material(c, b):
-    x,y,z = c
+    # as divisas de camisa, calção, meião e cabelo são desenhadas no shader, por pixel
     if b.startswith(('finger','metacarpal','wrist')): return 6
-    if b.startswith('lowerarm'): return 7
+    if b.startswith(('lowerarm','upperarm')): return 7
     if b.startswith(('foot','toe')): return 4
-    if b.startswith('lowerleg'): return 3 if y < knee-0.45 else 0
-    if b.startswith('upperleg'): return 2 if y > knee+1.15 else (3 if y<knee-0.45 else 0)
-    if b.startswith(('pelvis','root')) or (b=='spine05' and y<hip+0.9): return 2
-    if b.startswith(('spine','clavicle','shoulder','breast','upperarm')):
-        if b.startswith('upperarm') and y < elbow[1]+0.35: return 7
-        return 1
-    if b.startswith('neck'): return 0
-    if y > eyeY+0.55 or (z < zmid-0.1 and y > eyeY-0.35): return 5
+    if b.startswith(('lowerleg','upperleg','pelvis','root','spine','clavicle','shoulder','breast')): return 1
     return 0
+waist, hem, sock = hip+0.95, knee+1.15, knee-0.5
+sleeve = elbow[1]+0.35
 cen = V[tris].mean(1)
-tm = np.array([material(cen[i], dom[t[0]]) for i,t in enumerate(tris)])
-INFL = {1:.16, 2:.22, 3:.05, 4:.14, 5:.09}
-SMOOTH = {1:6, 2:14, 4:14, 5:1, 3:2}
+dom = [names[k].split('.')[0] for k in w.argmax(1)]
+tm = np.array([material(cen[i], dom[t[0]]) if i < NBODY else 8 for i,t in enumerate(tris)])
 nb = [set() for _ in V]
 for a,b,c in tris:
     nb[a]|={b,c}; nb[b]|={a,c}; nb[c]|={a,b}
@@ -100,14 +126,21 @@ def normals(P):
     n = np.zeros_like(P); fn = np.cross(P[tris[:,1]]-P[tris[:,0]], P[tris[:,2]]-P[tris[:,0]])
     for k in range(3): np.add.at(n, tris[:,k], fn)
     return n/np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9)
-vm = {m: np.unique(tris[tm==m]) for m in range(8)}
+vm = {m: np.unique(tris[tm==m]) for m in range(9)}
 scale = 1.82/(rest[body,1].max()-rest[body,1].min()); floor = rest[body,1].min()
 data = []
-sets = {m:set(vm[m].tolist()) for m in range(8)}
-infl = np.zeros(len(V)); ITER = np.zeros(len(V),int)
+sets = {m:set(vm[m].tolist()) for m in range(9)}
+def smoothstep(a,b,x): t=np.clip((x-a)/(b-a),0,1); return t*t*(3-2*t)
+eye = head['eye.L']
+y = V[:,1]; infl = np.zeros(len(V)); ITER = np.zeros(len(V),int)
 for i in body:
-    ms = [m for m in range(8) if i in sets[m]]
-    infl[i] = np.mean([INFL.get(m,0) for m in ms]); ITER[i] = max(SMOOTH.get(m,0) for m in ms)
+    if i in sets[4]: infl[i], ITER[i] = .13, 30
+    elif i in sets[1]:
+        if y[i] > waist: infl[i], ITER[i] = .14, 16
+        elif y[i] > hem-0.3: infl[i], ITER[i] = .2*smoothstep(hem-0.3,hem+0.2,y[i]), 34
+        elif y[i] < sock: infl[i], ITER[i] = .04, 4
+    elif i in sets[7] and y[i] > sleeve-0.2: infl[i], ITER[i] = .1*smoothstep(sleeve-0.2,sleeve+0.2,y[i]), 6
+    elif i in sets[0] and (y[i] > eye[1]+0.6 or (V[i,2] < head['head'][2]-0.1 and y[i] > eye[1]-0.3)): infl[i], ITER[i] = .09, 2
 for name, limb, spin in POSES:
     P = pose(limb, spin); n0 = normals(P)
     for it in range(int(ITER.max())):
@@ -117,16 +150,26 @@ for name, limb, spin in POSES:
     N = normals(P)
     fl = P[body,1].min() if name!='dive' else floor
     surf = []
-    for m in range(8):
+    for m in range(9):
         Q = (P[vm[m]] + N[vm[m]]*infl[vm[m],None] - [0,fl,0])*scale
         surf.append((Q, N[vm[m]]))
     data.append(surf)
 with open(H+'/../assets/player.bin','wb') as f:
-    f.write(struct.pack('<II', len(POSES), 8))
-    for m in range(8):
+    used = [m for m in range(9) if len(vm[m])]
+    f.write(struct.pack('<II', len(POSES), len(used)))
+    for m in used:
         idx = vm[m]; remap = {v:i for i,v in enumerate(idx)}
         I = np.array([[remap[a],remap[c],remap[b]] for a,b,c in tris[tm==m]], dtype='<i4')
-        f.write(struct.pack('<II', len(idx), I.size)); f.write(I.tobytes())
+        f.write(struct.pack('<III', m, len(idx), I.size)); f.write(I.tobytes())
+        f.write(V[idx][:,:2].astype('<f4').tobytes()); f.write(np.c_[V[idx][:,2], np.zeros(len(idx))].astype('<f4').tobytes())
         for p in range(len(POSES)):
             f.write(data[p][m][0].astype('<f4').tobytes()); f.write(data[p][m][1].astype('<f4').tobytes())
-print([len(vm[m]) for m in range(8)])
+print([len(vm[m]) for m in range(9)])
+
+eye = head['eye.L']
+def c(n, v): return f"const float {n} = {v:.4f};\n"
+consts = (c('EYE_X',abs(eye[0]))+c('EYE_Y',eye[1])+c('EYE_Z',eye[2])+c('MOUTH_Y',(head['oris05'][1]+head['oris01'][1])/2)
+  +c('NECK_Y',head['neck01'][1])+c('CHEST_Y',head['spine02'][1])+c('HIP_Y',hip)+c('KNEE_Y',knee)+c('ELBOW_X',abs(elbow[0]))
+  +c('WAIST_Y',waist)+c('HEM_Y',hem)+c('SOCK_Y',sock)+c('SLEEVE_Y',sleeve)+c('HEAD_Z',head['head'][2]))
+open(H+'/../shaders/athlete_marks.gdshaderinc','w').write(consts)
+print(consts)

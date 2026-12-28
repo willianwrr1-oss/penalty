@@ -37,6 +37,13 @@ var hint_label: Label
 var upd_label: Label
 var upd_button: Button
 var intro_t := 0.0
+var aim := Vector3(2.4, 1.6, 0)
+var aim_power := 0.7
+var aim_curve := 0.0
+var aim_chip := false
+var guide := MeshInstance3D.new()
+var guide_mesh := ImmediateMesh.new()
+var aim_box: Control
 
 func _ready() -> void:
 	cfg.load_file()
@@ -44,11 +51,16 @@ func _ready() -> void:
 	var s := SphereMesh.new(); s.radius = 0.11; s.height = 0.22; s.radial_segments = 48; s.rings = 24
 	var bm := ShaderMaterial.new(); bm.shader = load("res://shaders/ball.gdshader")
 	ball.mesh = s; ball.material_override = bm; add_child(ball)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; gm.vertex_color_use_as_albedo = true
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; gm.no_depth_test = true
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	guide.mesh = guide_mesh; guide.material_override = gm; add_child(guide)
 	add_child(ui); ui.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = _theme()
 	up.status.connect(_on_update_status)
-	get_viewport().size_changed.connect(_frame_camera)
+	get_viewport().size_changed.connect(_on_resize)
 	apply_settings(); reset_kick()
 	var args := OS.get_cmdline_user_args()
 	if args.has("--shots"): _shots(); return
@@ -89,6 +101,7 @@ func _button(text: String, cb: Callable) -> Button:
 
 func _clear() -> void:
 	for c in root.get_children(): c.queue_free()
+	aim_box = null; guide_mesh.clear_surfaces()
 	score_label = null; msg_label = null; hint_label = null; upd_label = null; upd_button = null
 
 func _panel(width := 820.0) -> VBoxContainer:
@@ -123,8 +136,8 @@ func _dress() -> void:
 	var theirs: Color = COLORS[cfg.d.away_color][1]
 	var shooter := theirs if cpu_turn else mine
 	var gk := Color("18a558") if cpu_turn else Color("f26a0f")
-	kicker.dress(shooter, Color(0.9,0.9,0.92) if shooter.v < 0.8 else Color(0.05,0.07,0.15), shooter)
-	keeper.dress(gk, Color(0.04,0.04,0.05), gk, true, Color(0.42,0.24,0.15))
+	kicker.dress(shooter, Color(0.9,0.9,0.92) if shooter.v < 0.8 else Color(0.05,0.07,0.15), shooter, false, Color(0.55,0.33,0.22), 9 if cpu_turn else 10)
+	keeper.dress(gk, Color(0.04,0.04,0.05), gk, true, Color(0.42,0.24,0.15), 1)
 
 func _frame_camera() -> void:
 	var size := get_viewport().get_visible_rect().size
@@ -183,9 +196,10 @@ func show_settings() -> void:
 	_option(v, "Morte súbita", "sudden", yes, b)
 	_option(v, "Vento", "wind", yes, b)
 	_option(v, "Chuva", "rain", yes, b)
+	_option(v, "Controle", "control", ["Mira com seta","Deslize"], [0,1])
 	_option(v, "Sensibilidade", "sensitivity", ["Baixa","Normal","Alta"], [0.8,1.0,1.25])
 	_option(v, "Chute", "chip", ["Normal","Cavadinha"], b)
-	_option(v, "Guia de mira", "aim_help", yes, b)
+	_option(v, "Guia de mira", "aim_help", ["Curta","Completa"], b)
 	_option(v, "Tela", "orientation", ["Automática","Retrato","Paisagem"], [0,1,2])
 	_option(v, "Gráficos", "quality", ["Leve","Médio","Alto"], [0,1,2])
 	_option(v, "Quadros por segundo", "fps", ["30","60","120"], [30,60,120])
@@ -251,6 +265,7 @@ func reset_kick() -> void:
 		get_tree().create_timer(1.1).timeout.connect(_cpu_kick)
 	elif hint_label:
 		hint_label.text = "Deslize em direção ao gol. Rápido = forte. Arco = curva."
+	_aim_ui()
 
 func _cpu_kick() -> void:
 	if state != "wait": return
@@ -258,14 +273,101 @@ func _cpu_kick() -> void:
 	if randf() < 0.08: x *= 1.25
 	kick(Vector3(x, randf_range(0.2, 2.1), 0), randf_range(0.55, 0.85), randf_range(-0.35, 0.35), false)
 
+func _flight(target: Vector3, power: float, chip: bool) -> Dictionary:
+	if power > 0.9: target.y += (power - 0.9) * 12.0
+	var dur := 1.25 if chip else lerpf(0.95, 0.42, power)
+	return {"target": target, "dur": dur, "arc": 1.6 if chip else 0.5 * 9.8 * dur * dur / 4.0}
+
+# ---------- mira com seta ----------
+func _on_resize() -> void:
+	_frame_camera(); _aim_ui()
+
+func _slider(box: Container, title: String, lo: float, hi: float, value: float, cb: Callable) -> void:
+	var h := HBoxContainer.new(); box.add_child(h)
+	var l := _label(title, 32); l.custom_minimum_size.x = 150; h.add_child(l)
+	var s := HSlider.new(); s.min_value = lo; s.max_value = hi; s.step = 0.05; s.value = value
+	s.custom_minimum_size = Vector2(300, 80); s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	s.value_changed.connect(cb); h.add_child(s)
+
+func _aim_ui() -> void:
+	if aim_box: aim_box.queue_free(); aim_box = null
+	guide_mesh.clear_surfaces()
+	if state != "aim" or cpu_turn or cfg.d.control != 0 or not score_label: return
+	var size := get_viewport().get_visible_rect().size
+	var p := PanelContainer.new(); aim_box = p; root.add_child(p)
+	var v := VBoxContainer.new(); p.add_child(v)
+	_slider(v, "Efeito", -1.4, 1.4, aim_curve, func(x): aim_curve = x; _draw_aim())
+	_slider(v, "Força", 0.2, 1.0, aim_power, func(x): aim_power = x; _draw_aim())
+	var h := HBoxContainer.new(); v.add_child(h)
+	var chip := CheckButton.new(); chip.text = "Cavadinha"; chip.button_pressed = aim_chip; h.add_child(chip)
+	chip.toggled.connect(func(x): aim_chip = x; _draw_aim())
+	var go := _button("CHUTAR", _shoot_aim); go.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(go)
+	if size.y > size.x:
+		p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		p.offset_left = 30; p.offset_right = -30; p.offset_top = -420; p.offset_bottom = -40
+	else:
+		p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		p.offset_left = -690; p.offset_right = -30; p.offset_top = -400; p.offset_bottom = -30
+	hint_label.text = ""
+	_draw_aim()
+
+func _shoot_aim() -> void:
+	if state == "aim" and not cpu_turn: kick(aim, aim_power, aim_curve, aim_chip)
+
+func _draw_aim() -> void:
+	_draw_guide(aim, aim_power, aim_curve, aim_chip)
+
+## seta da trajetória prevista (sem o vento, que o jogador precisa compensar)
+func _draw_guide(target: Vector3, power: float, curve: float, chip: bool) -> void:
+	guide_mesh.clear_surfaces()
+	var f := _flight(target, power, chip)
+	var path := func(s: float) -> Vector3:
+		var q: Vector3 = SPOT.lerp(f.target, s)
+		q.y += f.arc * 4.0 * s * (1.0 - s)
+		q.x += curve * sin(PI * s)
+		return q
+	var last := 0.95 if cfg.d.aim_help else 0.45
+	var col := YELLOW.lerp(Color("ff3b1f"), clampf((power - 0.65) / 0.35, 0.0, 1.0))
+	guide_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 40
+	for i in n:
+		var a: Vector3 = path.call(last * i / n); var b: Vector3 = path.call(last * (i + 1) / n)
+		var sa := (b - a).cross(cam.position - a).normalized()
+		var wa := lerpf(0.04, 0.085, float(i) / n)
+		var alpha := lerpf(0.35, 0.95, float(i) / n)
+		for q in [a - sa*wa, a + sa*wa, b + sa*wa, a - sa*wa, b + sa*wa, b - sa*wa]:
+			guide_mesh.surface_set_color(Color(col, alpha)); guide_mesh.surface_add_vertex(q)
+	var tip: Vector3 = path.call(last)
+	var dir: Vector3 = (tip - path.call(last - 0.03)).normalized()
+	var side := dir.cross(cam.position - tip).normalized()
+	for q in [tip + dir*0.34, tip + side*0.22, tip - side*0.22]:
+		guide_mesh.surface_set_color(col); guide_mesh.surface_add_vertex(q)
+	if cfg.d.aim_help:
+		var c: Vector3 = f.target
+		for i in 32:
+			var a0 := TAU*i/32.0; var a1 := TAU*(i+1)/32.0
+			var d0 := Vector3(cos(a0), sin(a0), 0); var d1 := Vector3(cos(a1), sin(a1), 0)
+			for q in [c+d0*0.2, c+d0*0.27, c+d1*0.27, c+d0*0.2, c+d1*0.27, c+d1*0.2]:
+				guide_mesh.surface_set_color(Color.WHITE); guide_mesh.surface_add_vertex(q)
+	guide_mesh.surface_end()
+
+func _goal_point(screen: Vector2) -> Vector3:
+	var from := cam.project_ray_origin(screen); var ray := cam.project_ray_normal(screen)
+	if ray.z >= -0.01: return aim
+	var hit := from + ray * (-from.z / ray.z)
+	return Vector3(clampf(hit.x,-4.2,4.2), clampf(hit.y,0.15,3.0), 0)
+
 ## alvo no plano do gol, força 0..1, curva em metros
 func kick(target: Vector3, power: float, curve: float, chip: bool) -> void:
-	if power > 0.9: target.y += (power - 0.9) * 12.0
+	var f := _flight(target, power, chip)
+	target = f.target
 	var err := 0.05 + maxf(power - 0.6, 0.0) * 0.55
 	target.x += randf_range(-err, err); target.y = maxf(target.y + randf_range(-err, err)*0.6, 0.11)
-	var dur := lerpf(0.95, 0.42, power)
-	if chip: dur = 1.25
-	var arc := 1.6 if chip else 0.5 * 9.8 * dur * dur / 4.0
+	var dur: float = f.dur
+	var arc: float = f.arc
+	guide_mesh.clear_surfaces()
+	if aim_box: aim_box.visible = false
 	shot = {"target": target, "dur": dur, "curve": curve, "arc": arc, "power": power,
 		"saved": false, "done": false, "result": "", "vel": Vector3.ZERO, "keeper": _keeper_plan(target, dur, chip)}
 	state = "run"; t = 0.0
@@ -402,6 +504,12 @@ func _unhandled_input(e: InputEvent) -> void:
 	if state == "intro" and e is InputEventMouseButton and e.pressed:
 		show_menu(); return
 	if state != "aim" or cpu_turn: return
+	if cfg.d.control == 0:
+		var press: bool = e is InputEventMouseButton and e.pressed
+		var drag: bool = e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_LEFT
+		if press or drag:
+			aim = _goal_point(e.position); _draw_aim()
+		return
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		if e.pressed:
 			swipe = PackedVector2Array([e.position]); swipe_t = Time.get_ticks_msec()
@@ -409,24 +517,26 @@ func _unhandled_input(e: InputEvent) -> void:
 			_release(e.position)
 	elif e is InputEventMouseMotion and not swipe.is_empty():
 		swipe.append(e.position)
-		if cfg.d.aim_help and hint_label: hint_label.text = "Solte para chutar"
+		var s := _swipe_shot(e.position)
+		if not s.is_empty(): _draw_guide(s.target, s.power, s.curve, cfg.d.chip)
 
-func _release(end: Vector2) -> void:
+func _swipe_shot(end: Vector2) -> Dictionary:
 	var a := swipe[0]; var h := get_viewport().get_visible_rect().size.y
-	if a.y - end.y < h * 0.06: swipe.clear(); return
+	if a.y - end.y < h * 0.06: return {}
 	var secs := maxf((Time.get_ticks_msec() - swipe_t) / 1000.0, 0.05)
 	var speed: float = a.distance_to(end) / h / secs * cfg.d.sensitivity
-	var power := clampf(remap(speed, 0.3, 2.6, 0.2, 1.0), 0.2, 1.0)
 	var bend := 0.0
 	var dir := (end - a).normalized()
 	for p in swipe:
 		var off := dir.cross(p - a)
 		if absf(off) > absf(bend): bend = off
-	var from := cam.project_ray_origin(end); var ray := cam.project_ray_normal(end)
-	if ray.z >= -0.01: return
-	var hit := from + ray * (-from.z / ray.z)
-	swipe.clear()
-	kick(Vector3(clampf(hit.x,-6,6), clampf(hit.y,0.11,4.5), 0), power, clampf(-bend / h * 9.0, -1.4, 1.4), cfg.d.chip)
+	return {"target": _goal_point(end), "power": clampf(remap(speed, 0.3, 2.6, 0.2, 1.0), 0.2, 1.0),
+		"curve": clampf(-bend / h * 9.0, -1.4, 1.4)}
+
+func _release(end: Vector2) -> void:
+	var s := _swipe_shot(end)
+	swipe.clear(); guide_mesh.clear_surfaces()
+	if not s.is_empty(): kick(s.target, s.power, s.curve, cfg.d.chip)
 
 # ---------- verificação e imagens ----------
 func _selftest() -> void:
@@ -440,6 +550,8 @@ func _selftest() -> void:
 			_process(1.0/60.0); keeper._process(1.0/60.0); guard += 1
 		tally[shot.result] = tally.get(shot.result, 0) + 1
 	print("RESULTADOS ", tally)
+	cfg.d.control = 0; cpu_turn = false; state = "aim"; reset_kick(); assert(aim_box != null)
+	_shoot_aim(); assert(state == "run")
 	cfg.d.kicks = 5
 	me = [true,true,true]; cpu = [false,false,false]; assert(winner() == 1)
 	me = [true,true,true,true,true]; cpu = [true,true,true,true,true]; assert(winner() == 0)
@@ -457,7 +569,10 @@ func _shots() -> void:
 	var kind := OS.get_environment("KIND")
 	mode = "shootout"; _hud(); state = "aim"; reset_kick()
 	keeper.snap(); kicker.snap()
-	await _save(dir + "/" + kind + "_cobranca.png")
+	cfg.d.control = 0; aim = Vector3(2.9, 2.0, 0); aim_curve = -1.0; _aim_ui()
+	await _save(dir + "/" + kind + "_mira.png")
+	if aim_box: aim_box.queue_free(); aim_box = null
+	guide_mesh.clear_surfaces()
 	me = [true, true]; cpu = [true, false]; _score()
 	shot = {"target": Vector3(3.0, 2.0, 0), "dur": 0.6, "curve": -0.5, "arc": 0.4, "saved": false,
 		"keeper": {"goal": Vector2(2.3, 1.4), "side": 1.0, "delay": 0.0, "reach": 0.4, "time": 0.6}}
@@ -474,6 +589,11 @@ func _shots() -> void:
 	if kind == "retrato":
 		cam.fov = 52.0; cam.position = Vector3(0.9, 0.7, 14.6); cam.look_at(Vector3(-0.2, 1.0, 9.0))
 	await _save(dir + "/" + kind + "_close.png")
+	kicker.rotation.y = 0.35; kicker.position = Vector3(0, 0, 11.6); kicker.pose("idle"); kicker.snap()
+	ball.position = Vector3(0.5, 0.11, 12.0)
+	cam.keep_aspect = Camera3D.KEEP_HEIGHT; cam.fov = 34.0
+	cam.position = Vector3(0, 1.45, 14.9); cam.look_at(Vector3(0, 1.0, 11.6))
+	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true; show_menu(); _frame_camera()
 	await _save(dir + "/" + kind + "_menu.png")
 	show_settings()

@@ -1,0 +1,14 @@
+const float EYE_X = 0.2931;
+const float EYE_Y = 8.8618;
+const float EYE_Z = 1.3043;
+const float MOUTH_Y = 8.1038;
+const float NECK_Y = 7.4318;
+const float CHEST_Y = 3.8419;
+const float HIP_Y = 1.5151;
+const float KNEE_Y = -2.6842;
+const float ELBOW_X = 3.6864;
+const float WAIST_Y = 2.4651;
+const float HEM_Y = -1.5342;
+const float SOCK_Y = -3.1842;
+const float SLEEVE_Y = 4.7049;
+const float HEAD_Z = 0.4900;
