@@ -44,6 +44,8 @@ var aim_chip := false
 var guide := MeshInstance3D.new()
 var guide_mesh := ImmediateMesh.new()
 var aim_box: Control
+var pause_box: Control
+var scroller: ScrollContainer
 
 func _ready() -> void:
 	cfg.load_file()
@@ -101,7 +103,7 @@ func _button(text: String, cb: Callable) -> Button:
 
 func _clear() -> void:
 	for c in root.get_children(): c.queue_free()
-	aim_box = null; guide_mesh.clear_surfaces()
+	aim_box = null; pause_box = null; scroller = null; guide_mesh.clear_surfaces()
 	score_label = null; msg_label = null; hint_label = null; upd_label = null; upd_button = null
 
 func _panel(width := 820.0) -> VBoxContainer:
@@ -114,6 +116,51 @@ func _panel(width := 820.0) -> VBoxContainer:
 func _anchored(node: Control, preset: int, top: float, bottom: float) -> void:
 	root.add_child(node); node.set_anchors_and_offsets_preset(preset)
 	node.offset_top = top; node.offset_bottom = bottom
+
+# ---------- navegação ----------
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST: _back()
+
+## botão/gesto "voltar" do Android: fecha o que está aberto e volta uma tela
+func _back() -> void:
+	for o in root.find_children("*", "OptionButton", true, false):
+		if o.get_popup().visible: o.get_popup().hide(); return
+	if pause_box: _close_pause(); return
+	match state:
+		"intro", "settings", "update", "over": show_menu()
+		"menu": _ask("Sair do jogo?", "Sair", func(): get_tree().quit())
+		_: _ask("Sair da partida?", "Ir para o menu", show_menu)
+
+func _ask(question: String, yes: String, action: Callable) -> void:
+	if pause_box: return
+	var cc := CenterContainer.new(); pause_box = cc; root.add_child(cc)
+	cc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); cc.mouse_filter = Control.MOUSE_FILTER_STOP
+	cc.draw.connect(func(): cc.draw_rect(Rect2(Vector2.ZERO, cc.size), Color(0,0,0,0.65)))
+	var p := PanelContainer.new(); cc.add_child(p)
+	var v := VBoxContainer.new(); v.custom_minimum_size.x = 640
+	v.add_theme_constant_override("separation", 20); p.add_child(v)
+	v.add_child(_label(question, 52, YELLOW))
+	v.add_child(_button(yes, action))
+	v.add_child(_button("Cancelar", _close_pause))
+
+func _close_pause() -> void:
+	if pause_box: pause_box.queue_free(); pause_box = null
+
+## barra fixa no topo das telas internas
+func _nav_bar() -> void:
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 20)
+	_anchored(h, Control.PRESET_TOP_WIDE, 24, 134)
+	h.offset_left = 30; h.offset_right = -30
+	var back := _button("← Voltar", _back); back.custom_minimum_size.x = 300; h.add_child(back)
+	var gap := Control.new(); gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(gap)
+	var home := _button("Início", show_menu); home.custom_minimum_size.x = 250; h.add_child(home)
+
+## deixa o arrasto do dedo chegar à rolagem, mesmo começando sobre um item
+func _touch_pass(node: Node) -> void:
+	if node is Control and node.mouse_filter == Control.MOUSE_FILTER_STOP:
+		node.mouse_filter = Control.MOUSE_FILTER_PASS
+	if node is OptionButton: node.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+	for c in node.get_children(): _touch_pass(c)
 
 # ---------- configurações aplicadas ----------
 func apply_settings() -> void:
@@ -184,7 +231,8 @@ func _name_field(v: VBoxContainer, title: String, key: String) -> void:
 func show_settings() -> void:
 	_clear(); state = "settings"
 	var sc := ScrollContainer.new(); root.add_child(sc); sc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	sc.offset_left = 30; sc.offset_right = -30; sc.offset_top = 90; sc.offset_bottom = -30
+	sc.offset_left = 30; sc.offset_right = -30; sc.offset_top = 160; sc.offset_bottom = -30
+	scroller = sc; sc.scroll_deadzone = 24
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var p := PanelContainer.new(); p.size_flags_horizontal = Control.SIZE_EXPAND_FILL; sc.add_child(p)
 	var v := VBoxContainer.new(); v.add_theme_constant_override("separation", 16); p.add_child(v)
@@ -210,6 +258,7 @@ func show_settings() -> void:
 	_name_field(v, "Nome do seu time", "home")
 	_name_field(v, "Nome do rival", "away")
 	v.add_child(_button("Voltar", show_menu))
+	_touch_pass(p); _nav_bar()
 
 func show_update() -> void:
 	_clear(); state = "update"
@@ -218,7 +267,7 @@ func show_update() -> void:
 	upd_label = _label("Versão instalada: " + V.NAME, 36); v.add_child(upd_label)
 	upd_button = _button("Atualizar agora", up.install); upd_button.visible = false; v.add_child(upd_button)
 	v.add_child(_button("Verificar agora", up.check))
-	v.add_child(_button("Voltar", show_menu))
+	_nav_bar()
 
 func _on_update_status(text: String, has_update: bool) -> void:
 	if upd_label: upd_label.text = text
@@ -234,7 +283,7 @@ func _hud() -> void:
 	msg_label = _label("", 110, YELLOW); _anchored(msg_label, Control.PRESET_TOP_WIDE, 300, 450)
 	hint_label = _label("Deslize em direção ao gol. Rápido = forte. Arco = curva.", 30)
 	_anchored(hint_label, Control.PRESET_BOTTOM_WIDE, -170, -40)
-	var b := _button("Menu", show_menu); root.add_child(b); b.position = Vector2(24, 24)
+	var b := _button("← Menu", _back); root.add_child(b); b.position = Vector2(24, 24)
 	b.custom_minimum_size = Vector2(150, 80)
 	_score()
 
@@ -269,6 +318,8 @@ func reset_kick() -> void:
 
 func _cpu_kick() -> void:
 	if state != "wait": return
+	if pause_box:
+		get_tree().create_timer(0.5).timeout.connect(_cpu_kick); return
 	var x := randf_range(1.2, 3.4) * (1 if randf() < 0.5 else -1)
 	if randf() < 0.08: x *= 1.25
 	kick(Vector3(x, randf_range(0.2, 2.1), 0), randf_range(0.55, 0.85), randf_range(-0.35, 0.35), false)
@@ -455,6 +506,7 @@ func _next() -> void:
 	state = "aim"; reset_kick()
 
 func _process(dt: float) -> void:
+	if pause_box: return
 	if state == "intro":
 		intro_t += dt
 		var k := smoothstep(0.0, 1.0, minf(intro_t / 4.0, 1.0))
@@ -503,7 +555,7 @@ func _process(dt: float) -> void:
 func _unhandled_input(e: InputEvent) -> void:
 	if state == "intro" and e is InputEventMouseButton and e.pressed:
 		show_menu(); return
-	if state != "aim" or cpu_turn: return
+	if state != "aim" or cpu_turn or pause_box: return
 	if cfg.d.control == 0:
 		var press: bool = e is InputEventMouseButton and e.pressed
 		var drag: bool = e is InputEventMouseMotion and e.button_mask & MOUSE_BUTTON_MASK_LEFT
@@ -555,9 +607,40 @@ func _selftest() -> void:
 	cfg.d.kicks = 5
 	me = [true,true,true]; cpu = [false,false,false]; assert(winner() == 1)
 	me = [true,true,true,true,true]; cpu = [true,true,true,true,true]; assert(winner() == 0)
-	show_menu(); show_settings(); show_update(); show_menu()
+	await _test_navigation()
 	print("SELFTEST OK")
 	get_tree().quit()
+
+func _touch(pos: Vector2, pressed: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT; e.pressed = pressed; e.position = pos; e.global_position = pos
+	get_viewport().push_input(e, true)
+
+func _test_navigation() -> void:
+	Input.emulate_touch_from_mouse = true
+	show_menu(); show_settings()
+	for i in 3: await get_tree().process_frame
+	var before: String = str(cfg.d)
+	# arrasta para cima começando sobre uma lista de opções
+	var option: Control = scroller.find_children("*", "OptionButton", true, false)[3]
+	var at := option.get_global_rect().get_center()
+	_touch(at, true)
+	for i in 12:
+		var e := InputEventMouseMotion.new()
+		e.button_mask = MOUSE_BUTTON_MASK_LEFT; e.relative = Vector2(0, -30)
+		e.position = at + Vector2(0, -30 * (i + 1)); e.global_position = e.position
+		get_viewport().push_input(e, true)
+		await get_tree().process_frame
+	_touch(at + Vector2(0, -360), false)
+	print("ROLAGEM ", scroller.scroll_vertical, " opções abertas: ", option.get_popup().visible)
+	assert(scroller.scroll_vertical > 100 and not option.get_popup().visible and str(cfg.d) == before)
+	_back(); assert(state == "menu" and pause_box == null)
+	show_update(); _back(); assert(state == "menu")
+	_back(); assert(pause_box != null); _back(); assert(pause_box == null and state == "menu")
+	start("shootout"); _back(); assert(pause_box != null and state == "aim"); _back(); assert(state == "aim")
+	notification(NOTIFICATION_WM_GO_BACK_REQUEST); assert(pause_box != null)
+	show_menu()
+	print("NAVEGACAO OK")
 
 func _save(path: String) -> void:
 	for i in 4: await get_tree().process_frame
@@ -598,4 +681,6 @@ func _shots() -> void:
 	await _save(dir + "/" + kind + "_menu.png")
 	show_settings()
 	await _save(dir + "/" + kind + "_config.png")
+	show_menu(); _back()
+	await _save(dir + "/" + kind + "_sair.png")
 	get_tree().quit()
