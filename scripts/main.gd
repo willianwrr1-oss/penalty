@@ -638,6 +638,7 @@ func reset_kick() -> void:
 	wind = randf_range(-0.6, 0.6) if cfg.d.wind else 0.0
 	keeper.position = Vector3(0,0,0.15); keeper.pivot.rotation = Vector3.ZERO; keeper.pivot.position = Vector3(0,1,0)
 	keeper.play("ready", 0.0, 1.0, true); keeper.visible = _has_keeper()
+	kicker.visible = true; ball.visible = true   # telas como a da rede escondem o batedor
 	# o batedor é colocado de modo que o pé encontre a bola no instante da batida
 	var foot: Vector3 = kicker.event_point("kick")
 	kicker.rotation.y = PI
@@ -1112,6 +1113,7 @@ func _selftest() -> void:
 	print("TREINO ", me, " no alvo ", hits, " estado ", state)
 	assert(state == "over" and cpu.is_empty())
 	_test_ranking()
+	_test_cast()
 	mode = "shootout"; _clear(); _hud()
 	cfg.d.control = 0; cpu_turn = false; state = "aim"; reset_kick(); assert(aim_box != null)
 	_shoot_aim(); assert(state == "run")
@@ -1126,6 +1128,24 @@ func _touch(pos: Vector2, pressed: bool) -> void:
 	var e := InputEventMouseButton.new()
 	e.button_index = MOUSE_BUTTON_LEFT; e.pressed = pressed; e.position = pos; e.global_position = pos
 	get_viewport().push_input(e, true)
+
+## visita cada tela (e pares de telas) e confere quem está em campo ao começar a partida
+func _test_cast() -> void:
+	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "top10": show_ranking, "update": show_update}
+	var bad: Array = []
+	for a in screens:
+		for b in screens:
+			for md in ["shootout", "training"]:
+				for with_keeper in [true, false]:
+					cfg.d.tr_keeper = with_keeper
+					screens[a].call(); screens[b].call(); start(md)
+					var want: bool = with_keeper or md == "shootout"
+					var ok: bool = kicker.is_visible_in_tree() and kicker.body.is_visible_in_tree() and keeper.is_visible_in_tree() == want and ball.is_visible_in_tree()
+					ok = ok and kicker.position.distance_to(SPOT) < 4.5 and absf(keeper.position.x) < 0.1 and ball.position == SPOT
+					if not ok: bad.append("%s > %s > %s" % [a, b, md])
+	cfg.d.tr_keeper = true
+	if bad.is_empty(): print("ELENCO OK em %d caminhos" % (screens.size() * screens.size() * 4))
+	else: push_error("BOLA/ELENCO falta alguém em %d caminhos, ex.: %s" % [bad.size(), ", ".join(bad.slice(0, 4))])
 
 func _test_ranking() -> void:
 	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/RANKING: " + what)
@@ -1272,6 +1292,10 @@ func _shots() -> void:
 		f[1].call()
 		for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
 		await _save(dir + "/" + kind + "_" + f[0] + ".png")
+	# partida logo depois da tela da rede: os dois jogadores precisam estar em campo
+	show_net(); _back(); _back(); cfg.d.tr_targets = true; start("training")
+	for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
+	await _save(dir + "/" + kind + "_depois_da_rede.png")
 	show_settings(); _open_sheet("Goleiro", ["Fácil","Médio","Difícil"], 1, func(_i): pass)
 	for i in 6: await get_tree().process_frame
 	await get_tree().create_timer(0.4).timeout
