@@ -9,6 +9,8 @@ const Kit := preload("res://scripts/kit.gd")
 const Boot := preload("res://scripts/boot.gd")
 const Net := preload("res://scripts/net.gd")
 const Ranking := preload("res://scripts/ranking.gd")
+const Wall := preload("res://scripts/wall.gd")
+const CORNER := Vector3(18.0, 0.11, 17.4)   # canto da área, do lado de fora
 const SPOT := Vector3(0, 0.11, 11)
 const COLORS := [["Amarelo", Color("e8b81c")], ["Azul", Color("1747a6")], ["Vermelho", Color("b32018")],
 	["Branco", Color("e8eaee")], ["Verde", Color("0f7a3c")], ["Preto", Color("15171c")]]
@@ -45,6 +47,10 @@ var aim := Vector3(2.4, 1.6, 0)
 var aim_power := 0.7
 var aim_curve := 0.0
 var aim_chip := false
+var aim_lift := 0.55      # altura do chute de falta
+var spot := SPOT          # onde a bola está parada
+var heading := 0.0        # direção da bola para o gol
+var wall := Wall.new()
 var guide := MeshInstance3D.new()
 var guide_mesh := ImmediateMesh.new()
 var aim_box: Control
@@ -68,7 +74,7 @@ var rank := Ranking.new()
 var points := 0        # pontos somados na partida ou série
 var streak := 0
 var rank_mode := "shootout"
-var last_place := {"shootout": 0, "training": 0}
+var last_place := {"shootout": 0, "training": 0, "freekick": 0}
 var demo := {}      # bola de demonstração da tela Rede do gol
 
 func _ready() -> void:
@@ -78,7 +84,7 @@ func _ready() -> void:
 	if test_args.has("--shots") or test_args.has("--selftest"): boot.reset()
 	world.simple_pitch = not boot.has("pitch")
 	Athlete.lite = not boot.has("athletes"); Athlete.hair = boot.has("hair")
-	add_child(world); add_child(keeper); add_child(kicker); add_child(cam); add_child(up); add_child(sfx)
+	add_child(world); add_child(keeper); add_child(kicker); add_child(wall); add_child(cam); add_child(up); add_child(sfx)
 	var s := SphereMesh.new(); s.radius = 0.11; s.height = 0.22; s.radial_segments = 48; s.rings = 24
 	var bm := ShaderMaterial.new(); bm.shader = load("res://shaders/ball.gdshader")
 	ball.mesh = s; ball.material_override = bm; add_child(ball)
@@ -137,7 +143,7 @@ func _drawn() -> void:
 	for i in 2: await RenderingServer.frame_post_draw
 
 func _show_hair(on: bool) -> void:
-	for a in [keeper, kicker]: a.show_hair(on)
+	for a in [keeper, kicker] + wall.rows: a.show_hair(on)
 
 # ---------- aparência ----------
 func _style(bg: Color, radius := 28) -> StyleBoxFlat:
@@ -210,11 +216,11 @@ func _back() -> void:
 	if pause_box: _close_pause(); return
 	match state:
 		"net": show_settings()
-		"intro", "settings", "update", "over", "training", "teams", "ranking": show_menu()
+		"intro", "settings", "update", "over", "training", "freekick", "teams", "ranking": show_menu()
 		"menu": _ask("Sair do jogo?", "Sair", func(): get_tree().quit())
 		_:
 			# treino com cobranças suficientes pode ser encerrado valendo ranking
-			if mode == "training" and me.size() >= Ranking.MIN_KICKS and state in ["aim", "result"]:
+			if _series() and me.size() >= Ranking.MIN_KICKS and state in ["aim", "result"]:
 				_ask("Encerrar a série?", "Ver pontuação", _end_training)
 			else: _ask("Sair da partida?", "Ir para o menu", show_menu)
 
@@ -261,14 +267,18 @@ func _dress() -> void:
 	if state == "teams":
 		keeper.dress(theirs, Color(0.9,0.9,0.92) if theirs.v < 0.8 else Color(0.05,0.07,0.15), theirs, false, Color(0.62,0.40,0.28), 9)
 		return
+	wall.dress(theirs, Color(0.9,0.9,0.92) if theirs.v < 0.8 else Color(0.05,0.07,0.15))
 	keeper.dress(gk, Color(0.04,0.04,0.05), gk, true, Color(0.42,0.24,0.15), 1)
 
 func _follow_ball(dt: float) -> void:
 	var look := cam_look
 	if state == "fly" or state == "result":
 		look = cam_look.lerp(Vector3(ball.position.x, maxf(ball.position.y, 0.5), 0), 0.30)
+	var zoom := 0.90
+	if spot != SPOT: # falta: fecha no gol enquanto a bola viaja
+		look = Vector3(0, 1.0, 0).lerp(ball.position, 0.12); zoom = 0.52
 	cam_now = cam_now.lerp(look, 1.0 - exp(-4.0 * dt))
-	cam.fov = lerpf(cam.fov, cam_fov * 0.90, 1.0 - exp(-2.5 * dt))
+	cam.fov = lerpf(cam.fov, cam_fov * zoom, 1.0 - exp(-2.5 * dt))
 	cam.look_at(cam_now)
 
 func _set_view(pos: Vector3, look: Vector3, fov: float) -> void:
@@ -278,6 +288,13 @@ func _set_view(pos: Vector3, look: Vector3, fov: float) -> void:
 func _frame_camera() -> void:
 	if window: _frame_window(); return
 	var size := get_viewport().get_visible_rect().size
+	if spot != SPOT:
+		# atrás da bola, um pouco para o lado, com gol, barreira e batedor no quadro
+		var b := Basis(Vector3.UP, heading); var tall := size.y > size.x
+		cam.keep_aspect = Camera3D.KEEP_WIDTH if tall else Camera3D.KEEP_HEIGHT
+		var from := Vector3(spot.x, 0, spot.z) + b * (Vector3(-0.5, 3.1, 11.4) if tall else Vector3(0.5, 2.7, 10.4))
+		_set_view(from, Vector3(0, 0.9 if tall else -0.9, 0) + b * Vector3(-0.9 if tall else 0.6, 0, 6.0), 31.0 if tall else 26.0)
+		return
 	if size.y > size.x:
 		cam.keep_aspect = Camera3D.KEEP_WIDTH; _set_view(Vector3(0.35, 2.3, 19.6), Vector3(-0.1, 0.85, 4.0), 32.0)
 	else:
@@ -364,8 +381,10 @@ func show_menu() -> void:
 	var pair := HBoxContainer.new(); pair.add_theme_constant_override("separation", 40); side.add_child(pair)
 	if wide: pair.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pair.add_child(_tile("target", "Só bater\npênaltis", show_training))
-	pair.add_child(_tile("shirt", "Times\ne cores", show_teams))
+	pair.add_child(_tile("falta", "Cobrança\nde falta", show_freekick))
 	var g := Kit.group(side)
+	var tm := Kit.row(g, "teams", "shirt", "Times e cores", show_teams); tm.get_child(0).modulate = YELLOW
+	tm.add_child(Kit.icon("chev", 44, Color("6f82ad")))
 	var top := Kit.row(g, "ranking", "cup", "Top 10", show_ranking); top.get_child(0).modulate = YELLOW
 	var best: int = 0
 	for k in rank.lists:
@@ -373,10 +392,13 @@ func show_menu() -> void:
 	top.add_child(Kit.text("Recorde: %d" % best if best > 0 else "Sem pontuações", 38, Kit.MUTED))
 	var r := Kit.row(g, "update", "down", "Atualizar o app", show_update)
 	r.get_child(0).modulate = YELLOW; r.get_parent().custom_minimum_size.y = 156
+	if wide:
+		for c in g.get_children():
+			if c is Button: c.custom_minimum_size.y = 138
 	r.add_child(Kit.text("Versão " + V.NAME if boot.skip.is_empty() else "Modo protegido", 38, Kit.MUTED if boot.skip.is_empty() else YELLOW))
 
 func _tile(icon: String, title: String, cb: Callable) -> Button:
-	var b := Button.new(); b.custom_minimum_size.y = 330; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var b := Button.new(); b.custom_minimum_size.y = 300 if wide else 330; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	Kit.skin(b, Kit.CARD, Kit.PRESS, 58); b.pressed.connect(cb)
 	var v := Kit.stack(0); b.add_child(v); v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	v.offset_left = 48; v.offset_top = 46; v.offset_right = -30; v.offset_bottom = -40
@@ -576,8 +598,27 @@ func show_update() -> void:
 	upd_button = _button("Atualizar agora", up.install, true); upd_button.visible = false; v.add_child(upd_button)
 	v.add_child(_button("Verificar agora", up.check))
 
+## falta nos cantos da área, com barreira
+func show_freekick() -> void:
+	var v := _screen("freekick", "Cobrança de falta")
+	var b := _scroll(v); var one := Kit.stack(44); b.add_child(one)
+	var tip := Kit.text("Do canto da área, a 25 metros do gol. Contorne a barreira com Efeito ou passe por cima com Altura.", 42, Kit.MUTED)
+	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(tip)
+	var g := Kit.group(one, "Falta")
+	_choice(g, "falta", "Canto da área", "fk_side", ["Esquerdo","Direito","Alternado"], [0,1,2])
+	_choice(g, "wall", "Barreira", "fk_wall", ["Sem barreira","2 jogadores","3 jogadores","4 jogadores","5 jogadores"], [0,2,3,4,5])
+	_switch(g, "bolt", "Barreira pula", "fk_jump")
+	var two := one
+	if wide: two = Kit.stack(44); b.add_child(two)
+	g = Kit.group(two, "Série")
+	_switch(g, "glove", "Goleiro no gol", "fk_keeper")
+	_choice(g, "bolt", "Nível do goleiro", "difficulty", ["Fácil","Médio","Difícil"], [0,1,2])
+	_choice(g, "ball", "Cobranças", "fk_kicks", ["Livre","5","10","20"], [0,5,10,20])
+	_switch(g, "target", "Alvos no gol", "fk_targets")
+	v.add_child(_button("Começar", start.bind("freekick"), true))
+
 func _new_target() -> void:
-	target_ring.visible = mode == "training" and cfg.d.tr_targets and score_label != null
+	target_ring.visible = _series() and _opt("targets") and score_label != null
 	target_pos = Vector3([-1,1].pick_random() * randf_range(1.6, 2.95), randf_range(0.6, 1.85), 0)
 	target_ring.position = target_pos
 
@@ -619,11 +660,11 @@ func _score() -> void:
 	for c in board.get_children():
 		if c != score_label: board.remove_child(c); c.queue_free()
 	var foot: Array = []
-	if mode == "training":
-		var total: String = "%d de %d" % [me.size(), cfg.d.tr_kicks] if cfg.d.tr_kicks > 0 else str(me.size())
+	if _series():
+		var total: String = "%d de %d" % [me.size(), _opt("kicks")] if _opt("kicks") > 0 else str(me.size())
 		_board_row(YELLOW, "Gols", me, 10, str(me.count(true)))
 		foot.append("Cobranças: " + total)
-		if cfg.d.tr_targets: foot.append("No alvo: %d" % hits)
+		if _opt("targets"): foot.append("No alvo: %d" % hits)
 	else:
 		_board_row(COLORS[cfg.d.home_color][1], cfg.d.home, me, cfg.d.kicks, str(me.count(true)))
 		_board_row(COLORS[cfg.d.away_color][1], cfg.d.away, cpu, cfg.d.kicks, str(cpu.count(true)))
@@ -634,15 +675,23 @@ func _score() -> void:
 func reset_kick() -> void:
 	state = "aim" if score_label else state
 	shot = {}; t = 0.0; swipe.clear(); world.net.still()
-	ball.position = SPOT; ball.rotation = Vector3.ZERO
+	var foul: bool = mode == "freekick" and score_label != null
+	spot = SPOT
+	if foul:
+		var left: bool = [true, false, me.size() % 2 == 0][cfg.d.fk_side]
+		spot = Vector3(-CORNER.x if left else CORNER.x, CORNER.y, CORNER.z)
+	heading = atan2(spot.x, spot.z)
+	world.set_spot(spot, heading); wall.place(cfg.d.fk_wall if foul else 0, spot)
+	ball.position = spot; ball.rotation = Vector3.ZERO
 	wind = randf_range(-0.6, 0.6) if cfg.d.wind else 0.0
-	keeper.position = Vector3(0,0,0.15); keeper.pivot.rotation = Vector3.ZERO; keeper.pivot.position = Vector3(0,1,0)
+	# na falta, a barreira fecha a trave mais próxima e o goleiro cuida do resto
+	keeper.position = Vector3(-signf(spot.x) * 0.25 if foul else 0.0, 0, 0.15); keeper.pivot.rotation = Vector3.ZERO; keeper.pivot.position = Vector3(0,1,0)
 	keeper.play("ready", 0.0, 1.0, true); keeper.visible = _has_keeper()
 	kicker.visible = true; ball.visible = true   # telas como a da rede escondem o batedor
 	# o batedor é colocado de modo que o pé encontre a bola no instante da batida
 	var foot: Vector3 = kicker.event_point("kick")
-	kicker.rotation.y = PI
-	kicker.position = SPOT + Vector3(foot.x + 0.02, -SPOT.y, foot.z + 0.17)
+	kicker.rotation.y = PI + heading
+	kicker.position = spot + Basis(Vector3.UP, heading) * Vector3(foot.x + 0.02, -spot.y, foot.z + 0.17)
 	kicker.play("idle", 0.0, 1.0, true)
 	_new_target(); _frame_camera()
 	_dress()
@@ -665,6 +714,12 @@ func _cpu_kick() -> void:
 	kick(Vector3(x, randf_range(0.2, 2.1), 0), randf_range(0.55, 0.85), randf_range(-0.35, 0.35), false)
 
 func _flight(target: Vector3, power: float, chip: bool) -> Dictionary:
+	if mode == "freekick":
+		# 25 m até o gol; a altura escolhida abre o arco para passar da barreira
+		if power > 0.9: target.y += (power - 0.9) * 9.0
+		var time := lerpf(1.30, 0.78, power)
+		var up: float = aim_lift if cfg.d.control == 0 else (0.85 if chip else 0.5)
+		return {"target": target, "dur": time, "arc": 0.5 * 9.8 * time * time / 4.0 + up * 2.0}
 	if power > 0.9: target.y += (power - 0.9) * 12.0
 	var dur := 1.25 if chip else lerpf(0.95, 0.42, power)
 	return {"target": target, "dur": dur, "arc": 1.6 if chip else 0.5 * 9.8 * dur * dur / 4.0}
@@ -677,6 +732,7 @@ func _on_resize() -> void:
 			"menu": show_menu()
 			"settings": show_settings()
 			"training": show_training()
+			"freekick": show_freekick()
 			"teams": show_teams()
 			"net": show_net()
 			"ranking": show_ranking()
@@ -707,6 +763,7 @@ func _aim_ui() -> void:
 	var v := VBoxContainer.new(); p.add_child(v)
 	_slider(v, "Efeito", -1.4, 1.4, aim_curve, func(x): aim_curve = x; _draw_aim())
 	_slider(v, "Força", 0.2, 1.0, aim_power, func(x): aim_power = x; _draw_aim())
+	if mode == "freekick": _slider(v, "Altura", 0.0, 1.0, aim_lift, func(x): aim_lift = x; _draw_aim())
 	var h := HBoxContainer.new(); v.add_child(h)
 	h.add_theme_constant_override("separation", 20); v.add_theme_constant_override("separation", 14)
 	var chip := Button.new(); chip.custom_minimum_size = Vector2(400, 148); h.add_child(chip)
@@ -716,6 +773,7 @@ func _aim_ui() -> void:
 	var cl := Kit.text("Cavadinha", 42); cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL; ch.add_child(cl)
 	var tg := Kit.Toggle.new(aim_chip); ch.add_child(tg)
 	chip.pressed.connect(func(): aim_chip = not aim_chip; tg.flip(aim_chip); _draw_aim())
+	if mode == "freekick": h.remove_child(chip); chip.queue_free()
 	var go := _button("Chutar", _shoot_aim, true); go.size_flags_horizontal = Control.SIZE_EXPAND_FILL; h.add_child(go)
 	if size.y > size.x:
 		p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
@@ -727,19 +785,19 @@ func _aim_ui() -> void:
 	_draw_aim()
 
 func _shoot_aim() -> void:
-	if state == "aim" and not cpu_turn: kick(aim, aim_power, aim_curve, aim_chip)
+	if state == "aim" and not cpu_turn: kick(aim, aim_power, aim_curve * _bend(), aim_chip and mode != "freekick")
 
 func _draw_aim() -> void:
-	_draw_guide(aim, aim_power, aim_curve, aim_chip)
+	_draw_guide(aim, aim_power, aim_curve * _bend(), aim_chip and mode != "freekick")
 
 ## seta da trajetória prevista (sem o vento, que o jogador precisa compensar)
 func _draw_guide(target: Vector3, power: float, curve: float, chip: bool) -> void:
 	guide_mesh.clear_surfaces()
 	var f := _flight(target, power, chip)
 	var path := func(s: float) -> Vector3:
-		var q: Vector3 = SPOT.lerp(f.target, s)
+		var q: Vector3 = spot.lerp(f.target, s)
 		q.y += f.arc * 4.0 * s * (1.0 - s)
-		q.x += curve * sin(PI * s)
+		q += Basis(Vector3.UP, heading).x * curve * sin(PI * s)
 		return q
 	var last := 0.95 if cfg.d.aim_help else 0.45
 	var col := YELLOW.lerp(Color("ff3b1f"), clampf((power - 0.65) / 0.35, 0.0, 1.0))
@@ -783,7 +841,7 @@ func kick(target: Vector3, power: float, curve: float, chip: bool) -> void:
 	guide_mesh.clear_surfaces()
 	if aim_box: aim_box.visible = false
 	shot = {"target": target, "dur": dur, "curve": curve, "arc": arc, "power": power,
-		"chip": chip, "saved": false, "done": false, "result": "", "vel": Vector3.ZERO, "keeper": _keeper_plan(target, dur, chip)}
+		"chip": chip and mode != "freekick", "saved": false, "done": false, "result": "", "vel": Vector3.ZERO, "keeper": _keeper_plan(target, dur, chip)}
 	state = "run"; t = 0.0; keeper_t = 0.0
 	kicker.play("kick", 0.25)
 	if hint_label: hint_label.text = ""
@@ -793,19 +851,35 @@ func _keeper_plan(target: Vector3, dur: float, chip: bool) -> Dictionary:
 	var read: bool = randf() < [0.3, 0.5, 0.72][lvl]
 	if chip: read = randf() < 0.25
 	var g := Vector2(target.x, target.y)
+	if mode == "freekick": return _keeper_plan_foul(g, dur, lvl)
 	if not read: g = Vector2(randf_range(-3.0, 3.0), randf_range(0.2, 2.0))
 	var side := signf(g.x) if absf(g.x) > 0.7 else 0.0
 	return {"goal": Vector2(clampf(g.x, -3.0, 3.0), clampf(g.y, 0.1, 2.2)), "side": side,
 		"delay": [0.2, 0.12, 0.04][lvl], "reach": [0.34, 0.42, 0.5][lvl], "time": clampf(dur, 0.42, 0.7)}
 
+## chute de longe: o goleiro tem tempo de ver a bola, e o que muda é o quanto demora a sair
+func _keeper_plan_foul(g: Vector2, dur: float, lvl: int) -> Dictionary:
+	var home := keeper.position.x
+	if randf() > [0.45, 0.65, 0.82][lvl]: g += Vector2(randf_range(-1.6, 1.6), randf_range(-0.7, 0.7))
+	var rel := clampf(clampf(g.x, -3.3, 3.3) - home, -3.5, 3.5)
+	var time := 0.60
+	return {"goal": Vector2(rel, clampf(g.y, 0.1, 2.2)), "side": signf(rel) if absf(rel) > 0.7 else 0.0,
+		"delay": maxf(dur - time - 0.03, 0.0) + randf_range(0.0, [0.42, 0.32, 0.25][lvl]), "reach": [0.30, 0.36, 0.43][lvl], "time": time}
+
 func _path(s: float) -> Vector3:
-	var p := SPOT.lerp(shot.target, s)
+	var p := spot.lerp(shot.target, s)
 	p.y += shot.arc * 4.0 * s * (1.0 - s)
-	p.x += shot.curve * sin(PI * s) + wind * s * s
+	p += Basis(Vector3.UP, heading).x * shot.curve * sin(PI * s)   # efeito: de lado em relação ao chute
+	p.x += wind * s * s
 	return p
 
+## modos em que só o jogador bate, cada um com suas opções
+func _series() -> bool: return mode != "shootout"
+func _opt(key: String): return cfg.d[("fk_" if mode == "freekick" else "tr_") + key]
+func _bend() -> float: return 2.2 if mode == "freekick" else 1.0
+
 func _has_keeper() -> bool:
-	return mode != "training" or cfg.d.tr_keeper or not score_label
+	return not _series() or _opt("keeper") or not score_label
 
 func _move_keeper(time: float) -> void:
 	var k: Dictionary = shot.keeper
@@ -856,13 +930,13 @@ func _frame_hit(p: Vector3) -> bool:
 func _finish(result: String, goal: bool) -> void:
 	shot.done = true; shot.result = result
 	if goal: world.cheer(); shot.goal = true
-	if mode == "training" and goal and target_ring.visible and Vector2(ball.position.x - target_pos.x, ball.position.y - target_pos.y).length() < 0.55:
+	if _series() and goal and target_ring.visible and Vector2(ball.position.x - target_pos.x, ball.position.y - target_pos.y).length() < 0.55:
 		hits += 1; result = "NO ALVO!"; shot.result = result
 	if cpu_turn: cpu.append(goal)
 	else:
 		me.append(goal); streak = streak + 1 if goal else 0
 		if goal:
-			var won := Ranking.goal_points(Vector2(ball.position.x, ball.position.y), result == "NO ALVO!", shot.chip, streak, cfg.d.difficulty, keeper.visible)
+			var won := Ranking.goal_points(Vector2(ball.position.x, ball.position.y), result == "NO ALVO!", shot.chip, streak, cfg.d.difficulty, keeper.visible, wall.count)
 			points += won.points
 			if hint_label: hint_label.text = "+%d pontos%s" % [won.points, "" if won.notes.is_empty() else "\n" + ", ".join(won.notes).capitalize().substr(0, 1) + ", ".join(won.notes).substr(1)]
 	if msg_label: msg_label.text = result
@@ -895,11 +969,11 @@ func _show_result(title: String, detail: String, won: bool) -> void:
 	if mode == "shootout" or me.size() >= Ranking.MIN_KICKS:
 		place = rank.add(mode, {"name": cfg.d.player, "points": final, "goals": me.count(true), "kicks": me.size(),
 			"level": cfg.d.difficulty if _has_keeper() else -1, "date": "%02d/%02d/%d" % [date.day, date.month, date.year]})
-	last_place = {"shootout": 0, "training": 0}; last_place[mode] = place; rank_mode = mode
+	last_place = {"shootout": 0, "training": 0, "freekick": 0}; last_place[mode] = place; rank_mode = mode
 	_clear(); state = "over"; target_ring.visible = false
 	var v := _panel(860)
 	v.add_child(_label(title, 96, YELLOW)); v.add_child(_label(detail, 44))
-	if mode == "training" and cfg.d.tr_targets: v.add_child(_label("No alvo: %d" % hits, 42))
+	if _series() and _opt("targets"): v.add_child(_label("No alvo: %d" % hits, 42))
 	v.add_child(_label("%d pontos" % final, 84))
 	var how := "Média de 5 cobranças%s" % (", mais 300 pela vitória" if won else "") if mode == "shootout" else "Média de 10 cobranças"
 	v.add_child(_label(how, 34, Kit.MUTED))
@@ -918,7 +992,7 @@ func _edit_player(b: Button, place: int) -> void:
 func show_ranking() -> void:
 	var v := _screen("ranking", "Top 10")
 	var tabs := HBoxContainer.new(); tabs.add_theme_constant_override("separation", 20); v.add_child(tabs)
-	for o in [["shootout", "Disputa"], ["training", "Só cobranças"]]:
+	for o in [["shootout", "Disputa"], ["training", "Pênaltis"], ["freekick", "Faltas"]]:
 		var b := _button(o[1], func(): rank_mode = o[0]; show_ranking(), rank_mode == o[0])
 		b.name = "tab_" + o[0]; b.custom_minimum_size.y = 120; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tabs.add_child(b)
 	var list: Array = rank.lists[rank_mode]
@@ -963,14 +1037,14 @@ func _next() -> void:
 			_show_result({1:"Vitória!", -1:"Derrota", 2:"Empate"}[w], "%s %d x %d %s" % [cfg.d.home, me.count(true), cpu.count(true), cfg.d.away], w == 1)
 			return
 		cpu_turn = not cpu_turn
-	elif cfg.d.tr_kicks > 0 and me.size() >= cfg.d.tr_kicks:
+	elif _opt("kicks") > 0 and me.size() >= _opt("kicks"):
 		_end_training()
 		return
 	state = "aim"; reset_kick()
 
 func _process(dt: float) -> void:
 	if pause_box: return
-	keeper.advance(dt); kicker.advance(dt)
+	keeper.advance(dt); kicker.advance(dt); wall.advance(dt)
 	if state == "intro":
 		intro_t += dt
 		var k := smoothstep(0.0, 1.0, minf(intro_t / 4.0, 1.0))
@@ -984,6 +1058,7 @@ func _process(dt: float) -> void:
 	if state == "run":
 		if t >= kicker.event_time("kick"):
 			state = "fly"; t = 0.0; sfx.play("kick"); world.divot()
+			if mode == "freekick" and cfg.d.fk_jump: wall.jump()
 		return
 	keeper_t += dt
 	_move_keeper(keeper_t)
@@ -991,8 +1066,11 @@ func _process(dt: float) -> void:
 	if state == "fly":
 		var s: float = t / shot.dur
 		var p := _path(minf(s, 1.0))
-		ball.position = p; ball.rotate_x(-dt * 22.0); ball.rotate_y(dt * shot.curve * 9.0)
-		if not shot.saved and p.z < 0.75 and p.z > 0.0 and _keeper_hit(p):
+		var from := ball.position; ball.position = p; ball.rotate_x(-dt * 22.0); ball.rotate_y(dt * shot.curve * 9.0)
+		if wall.visible and wall.blocks(from, p):
+			shot.vel = -wall.ahead * randf_range(3.0, 6.0) + wall.along * randf_range(-2.5, 2.5) + Vector3(0, randf_range(1.5, 3.5), 0)
+			_finish("NA BARREIRA!", false); state = "result"; t = 0.0
+		elif not shot.saved and p.z < 0.75 and p.z > 0.0 and _keeper_hit(p):
 			shot.saved = true
 			shot.vel = Vector3(signf(p.x - keeper.pivot.global_position.x)*3.0, 2.0, 5.0)
 			_finish("DEFENDEU!", false); state = "result"; t = 0.0
@@ -1052,7 +1130,7 @@ func _swipe_shot(end: Vector2) -> Dictionary:
 		var off := dir.cross(p - a)
 		if absf(off) > absf(bend): bend = off
 	return {"target": _goal_point(end), "power": clampf(remap(speed, 0.3, 2.6, 0.2, 1.0), 0.2, 1.0),
-		"curve": clampf(-bend / h * 9.0, -1.4, 1.4)}
+		"curve": clampf(-bend / h * 9.0, -1.4, 1.4) * _bend()}
 
 func _release(end: Vector2) -> void:
 	var s := _swipe_shot(end)
@@ -1113,6 +1191,7 @@ func _selftest() -> void:
 	print("TREINO ", me, " no alvo ", hits, " estado ", state)
 	assert(state == "over" and cpu.is_empty())
 	_test_ranking()
+	_test_foul()
 	_test_cast()
 	mode = "shootout"; _clear(); _hud()
 	cfg.d.control = 0; cpu_turn = false; state = "aim"; reset_kick(); assert(aim_box != null)
@@ -1130,27 +1209,80 @@ func _touch(pos: Vector2, pressed: bool) -> void:
 	get_viewport().push_input(e, true)
 
 ## visita cada tela (e pares de telas) e confere quem está em campo ao começar a partida
+func _test_foul() -> void:
+	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/FALTA: " + what)
+	cfg.d.control = 0; cfg.d.fk_kicks = 0; cfg.d.fk_wall = 5; cfg.d.fk_jump = true; cfg.d.fk_keeper = false; cfg.d.wind = false
+	var seen := {}
+	for side in [0, 1]:
+		cfg.d.fk_side = side; start("freekick")
+		var sg := -1.0 if side == 0 else 1.0
+		fail.call(signf(spot.x) == sg and absf(spot.x) < 20.16 and spot.z > 16.5, "lado %s" % spot)
+		# bola, batedor, barreira e as duas traves dentro do quadro
+		var full := get_viewport().get_visible_rect()
+		for p in [spot, kicker.position + Vector3(0,1,0), Vector3(-3.72,0,0), Vector3(3.72,2.5,0), wall.origin + wall.ahead * 9.15 + Vector3(0,1,0)]:
+			fail.call(not cam.is_position_behind(p) and full.has_point(cam.unproject_position(p)), "fora do quadro: %s" % p)
+		# o pé encontra a bola
+		kicker.play("kick", 0.0); kicker.advance(kicker.event_time("kick"))
+		var toe: Vector3 = kicker.skel.global_transform * kicker.event_point("kick")
+		fail.call(Vector2(toe.x - spot.x, toe.z - spot.z).length() < 0.25, "pé longe da bola %.2f" % Vector2(toe.x - spot.x, toe.z - spot.z).length())
+		for c in [["rasteiro", Vector3(sg * 2.8, 0.4, 0), 0.0, 0.0, "NA BARREIRA!"], ["por cima", Vector3(sg * 2.8, 1.6, 0), 0.0, 1.0, ""], ["contornando", Vector3(sg * 2.6, 1.2, 0), sg * 1.4, 0.2, ""]]:
+			var passed := 0
+			for i in 12:
+				state = "aim"; reset_kick(); aim_lift = c[3]
+				kick(c[1], 0.65, c[2] * _bend(), false)
+				var guard := 0
+				while not shot.done and guard < 900: _process(1.0/60.0); guard += 1
+				seen[shot.result] = seen.get(shot.result, 0) + 1
+				if (shot.result == "NA BARREIRA!") == (c[4] != ""): passed += 1
+			fail.call(passed == 12, "%s, lado %d: %d de 12" % [c[0], side, passed])
+	# com goleiro: nem tudo entra, nem tudo é defendido
+	cfg.d.fk_keeper = true; cfg.d.fk_side = 2; var rate := []
+	for lvl in 3:
+		cfg.d.difficulty = lvl; start("freekick"); var goals := 0; var sides := {}
+		for i in 60:
+			state = "aim"; reset_kick(); sides[signf(spot.x)] = true; aim_lift = 0.85
+			kick(Vector3(randf_range(-3.2, 3.2), randf_range(0.4, 2.1), 0), randf_range(0.5, 0.85), randf_range(-2.0, 2.0), false)
+			var guard := 0
+			while not shot.done and guard < 900: _process(1.0/60.0); guard += 1
+			if shot.has("goal"): goals += 1
+		rate.append(roundi(goals / 0.6)); fail.call(sides.size() == 2, "alternado")
+	# chute bem colocado, no ângulo mais distante do goleiro, tem de valer a pena
+	var placed := []
+	for lvl in 3:
+		cfg.d.difficulty = lvl; start("freekick"); var goals := 0
+		for i in 60:
+			state = "aim"; reset_kick(); aim_lift = 0.9; var sg := signf(spot.x)
+			kick(Vector3(sg * 3.1, 1.9, 0), 0.75, sg * 0.8, false)
+			var guard := 0
+			while not shot.done and guard < 900: _process(1.0/60.0); guard += 1
+			if shot.has("goal"): goals += 1
+		placed.append(roundi(goals / 0.6))
+	print("FALTA COLOCADA (%) ", placed)
+	cfg.d.difficulty = 1; aim_lift = 0.55; cfg.d.fk_wall = 4
+	print("FALTA ", seen, " gols por nível (%) ", rate)
+
 func _test_cast() -> void:
-	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "top10": show_ranking, "update": show_update}
+	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "top10": show_ranking, "update": show_update}
 	var bad: Array = []
 	for a in screens:
 		for b in screens:
-			for md in ["shootout", "training"]:
+			for md in ["shootout", "training", "freekick"]:
 				for with_keeper in [true, false]:
-					cfg.d.tr_keeper = with_keeper
+					cfg.d.tr_keeper = with_keeper; cfg.d.fk_keeper = with_keeper
 					screens[a].call(); screens[b].call(); start(md)
 					var want: bool = with_keeper or md == "shootout"
 					var ok: bool = kicker.is_visible_in_tree() and kicker.body.is_visible_in_tree() and keeper.is_visible_in_tree() == want and ball.is_visible_in_tree()
-					ok = ok and kicker.position.distance_to(SPOT) < 4.5 and absf(keeper.position.x) < 0.1 and ball.position == SPOT
+					ok = ok and kicker.position.distance_to(spot) < 4.5 and absf(keeper.position.x) < (0.6 if md == "freekick" else 0.1) and ball.position == spot
+					ok = ok and (spot == SPOT) == (md != "freekick") and wall.is_visible_in_tree() == (md == "freekick")
 					if not ok: bad.append("%s > %s > %s" % [a, b, md])
-	cfg.d.tr_keeper = true
-	if bad.is_empty(): print("ELENCO OK em %d caminhos" % (screens.size() * screens.size() * 4))
+	cfg.d.tr_keeper = true; cfg.d.fk_keeper = true
+	if bad.is_empty(): print("ELENCO OK em %d caminhos" % (screens.size() * screens.size() * 6))
 	else: push_error("BOLA/ELENCO falta alguém em %d caminhos, ex.: %s" % [bad.size(), ", ".join(bad.slice(0, 4))])
 
 func _test_ranking() -> void:
 	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/RANKING: " + what)
 	var kept := rank.lists.duplicate(true)
-	rank.lists = {"shootout": [], "training": []}
+	rank.lists = {"shootout": [], "training": [], "freekick": []}
 	for p in [500, 900, 100, 700, 900, 300, 200, 800, 600, 400, 1000, 50]: rank.add("training", {"name": "T%d" % p, "points": p})
 	var got: Array = rank.lists.training.map(func(e): return int(e.points))
 	fail.call(got == [1000, 900, 900, 800, 700, 600, 500, 400, 300, 200], "ordem %s" % [got])
@@ -1162,7 +1294,7 @@ func _test_ranking() -> void:
 	fail.call(Ranking.goal_points(Vector2(0, 1), false, false, 1, 0, false).points == 50, "sem goleiro")
 	fail.call(Ranking.final_points("training", 1000, 20, false) == 500 and Ranking.final_points("shootout", 600, 3, true) == 1300, "média")
 	# disputa inteira, pelo caminho do jogo
-	rank.lists = {"shootout": [], "training": []}; cfg.d.kicks = 3; start("shootout")
+	rank.lists = {"shootout": [], "training": [], "freekick": []}; cfg.d.kicks = 3; start("shootout")
 	var guard := 0
 	while state != "over" and guard < 30000:
 		if state == "aim" and not cpu_turn: kick(Vector3(3.0, 1.0, 0), 0.6, 0.0, false)
@@ -1177,7 +1309,7 @@ func _test_ranking() -> void:
 	_back(); fail.call(pause_box != null, "pergunta ao encerrar"); _end_training()
 	fail.call(rank.lists.training.size() == 1 and state == "over", "treino livre no ranking")
 	print("RANKING OK ", rank.lists.shootout.map(func(e): return e.points), rank.lists.training.map(func(e): return e.points))
-	for md in ["shootout", "training"]: rank_mode = md; show_ranking()
+	for md in ["shootout", "training", "freekick"]: rank_mode = md; show_ranking()
 	rank.lists = kept; rank.save_file(); cfg.d.kicks = 5; cfg.d.tr_keeper = true
 
 func _test_navigation() -> void:
@@ -1212,7 +1344,7 @@ func _test_navigation() -> void:
 	_save_value("difficulty", 1)
 	await tap.call(scroller.find_child("kicks", true, false)); assert(sheet != null)
 	_back(); assert(sheet == null and state == "settings")
-	for f in [show_training, show_teams, show_update, show_ranking]:
+	for f in [show_training, show_freekick, show_teams, show_update, show_ranking]:
 		show_menu(); f.call()
 		for i in 3: await get_tree().process_frame
 		_back(); assert(state == "menu")
@@ -1234,7 +1366,7 @@ func _shot_ranking() -> void:
 	last_place.training = 2; rank_mode = "training"; show_ranking()
 
 func _shot_result() -> void:
-	rank.lists = {"shootout": [], "training": []}; mode = "shootout"; me = [true,true,false,true,true]; cpu = [true,false,true,false,true]; points = 900
+	rank.lists = {"shootout": [], "training": [], "freekick": []}; mode = "shootout"; me = [true,true,false,true,true]; cpu = [true,false,true,false,true]; points = 900
 	_show_result("Vitória!", "%s 4 x 3 %s" % [cfg.d.home, cfg.d.away], true)
 	rank.lists.shootout = []; rank.save_file()
 
@@ -1257,6 +1389,15 @@ func _shots() -> void:
 			"delay": 0.1, "reach": 0.25 if goal else 0.5, "time": 0.6}
 		if goal: shot.target = Vector3(3.2, 2.0, 0)
 		for i in 138: _process(1.0/30.0); await get_tree().process_frame
+		get_tree().quit(); return
+	if OS.get_environment("FOUL") != "":
+		set_process(false)
+		for sd in 2:
+			cfg.d.fk_side = sd; cfg.d.fk_wall = 4; start("freekick")
+			aim = Vector3([-2.7, 2.9][sd], [1.9, 1.5][sd], 0); aim_curve = [0.25, 1.2][sd]; aim_lift = [0.95, 0.35][sd]; _aim_ui()
+			for i in 36: _process(1.0/30.0); await get_tree().process_frame
+			_shoot_aim(); shot.keeper.delay += 0.16
+			for i in 118: _process(1.0/30.0); await get_tree().process_frame
 		get_tree().quit(); return
 	if OS.get_environment("NETS") != "":
 		# quadro a quadro de cada balanço: rodar com --write-movie e --fixed-fps 30
@@ -1288,7 +1429,7 @@ func _shots() -> void:
 	ball.position = Vector3(0.6, 0.11, 12.0)
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
-	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result]]:
+	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick]]:
 		f[1].call()
 		for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
 		await _save(dir + "/" + kind + "_" + f[0] + ".png")
@@ -1296,6 +1437,11 @@ func _shots() -> void:
 	show_net(); _back(); _back(); cfg.d.tr_targets = true; start("training")
 	for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
 	await _save(dir + "/" + kind + "_depois_da_rede.png")
+	for sd in 2:
+		cfg.d.fk_side = sd; cfg.d.tr_targets = false; start("freekick")
+		aim = Vector3([-2.6, 2.6][sd], 1.9, 0); aim_curve = [-0.9, 0.9][sd]; _aim_ui()
+		for i in 4: keeper.advance(0.1); kicker.advance(0.1); wall.advance(0.1); await get_tree().process_frame
+		await _save(dir + "/" + kind + "_falta_%s.png" % ["esq", "dir"][sd])
 	show_settings(); _open_sheet("Goleiro", ["Fácil","Médio","Difícil"], 1, func(_i): pass)
 	for i in 6: await get_tree().process_frame
 	await get_tree().create_timer(0.4).timeout

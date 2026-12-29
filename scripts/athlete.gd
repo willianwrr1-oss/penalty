@@ -22,6 +22,7 @@ var queue_fade := 0.0
 var last_q: Array[Quaternion] = []
 var last_root := Vector3.ZERO
 var body: MeshInstance3D
+var twins: Array[MeshInstance3D] = []   # cópias na mesma pose (barreira)
 var dressed: Array = []
 static var lite := false       # uniforme sem relevo, para aparelhos que não aceitam o completo
 static var hair := true
@@ -96,6 +97,23 @@ func _ready() -> void:
 	mi.custom_aabb = AABB(Vector3(-3,-1.5,-4), Vector3(6,5,8))
 	use_materials(); _send_bones()
 
+func _paint(surface: int, m: Material) -> void:
+	body.set_surface_override_material(surface, m)
+	for t in twins: t.set_surface_override_material(surface, m)
+
+## repete o corpo nas posições dadas; o primeiro usa o próprio corpo
+func copies(places: Array) -> void:
+	visible = places.size() > 0
+	while twins.size() < places.size() - 1:
+		var t := MeshInstance3D.new(); t.mesh = body.mesh; t.custom_aabb = body.custom_aabb; skel.add_child(t); twins.append(t)
+		for s in data.parts.size(): t.set_surface_override_material(s, body.get_surface_override_material(s))
+	for i in places.size():
+		(body if i == 0 else twins[i - 1]).transform = places[i]
+	for i in twins.size(): twins[i].visible = i < places.size() - 1
+
+## quanto o corpo saiu do chão em relação ao começo do movimento
+func lift() -> float: return last_root.y - clip.root[0].y
+
 func use_materials() -> void:
 	mats.clear()
 	var shader := _shader()
@@ -105,10 +123,10 @@ func use_materials() -> void:
 			if hair: m.shader = load("res://shaders/hair.gdshader")
 			else: # sem camadas: usa um material totalmente invisível
 				var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				off.albedo_color = Color(0,0,0,0); body.set_surface_override_material(s, off); continue
+				off.albedo_color = Color(0,0,0,0); _paint(s, off); continue
 		m.set_shader_parameter("part", data.parts[s]); m.set_shader_parameter("noise", _noise())
 		m.set_shader_parameter("bones", bones)
-		body.set_surface_override_material(s, m); mats.append(m)
+		_paint(s, m); mats.append(m)
 
 func show_hair(on: bool) -> void:
 	var i: int = data.parts.find(5)
@@ -117,7 +135,7 @@ func show_hair(on: bool) -> void:
 		if not dressed.is_empty(): callv("dress", dressed)
 	else:
 		var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		off.albedo_color = Color(0,0,0,0); body.set_surface_override_material(i, off)
+		off.albedo_color = Color(0,0,0,0); _paint(i, off)
 
 func dress(shirt: Color, shorts: Color, socks: Color, keeper := false, skin := Color(0.55,0.33,0.22), number := 10) -> void:
 	dressed = [shirt, shorts, socks, keeper, skin, number]

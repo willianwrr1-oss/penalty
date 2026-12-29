@@ -176,6 +176,17 @@ def build(C):
     head2=make(hp(0,-.05),lean(9),lean(17),A((.78,.36,.50),(-.62,.62,.05),(-.78,.36,.50),(.62,.62,.05)),st,lean(34,8))
     clips.append(spline('regret',[(0,stand),(.5,head_),(1.2,head2),(2.4,head_)]))
 
+    # barreira: mãos à frente do corpo, e o salto
+    HANDS=lambda k:A((.34,-1,.16),(-.42,-.62+.03*k,.52),(-.34,-1,.16),(.42,-.62+.03*k,.52))
+    g_=[];r_=[]; n=4*FPS
+    for i in range(n+1):
+        a=2*np.pi*i/n; q,w=np.sin(2*a),np.sin(a)
+        g,r=make(hp(.010*w,-.02,0),lean(3,0,.8*w),lean(6+1.0*q,2*w),HANDS(q),st,lean(-2,5*w)); g_.append(g); r_.append(r)
+    clips.append(clip('wall',g_,r_)); W0=(g_[0],r_[0])
+    dip_=make(hp(0,-.16),lean(16),lean(22),HANDS(0),st,lean(-4))
+    leap=make(hp(0,.44),lean(-2),lean(-2),HANDS(0),{'L':{'dir':((.08,-1,.06),(.02,-1,-.20)),'point':42},'R':{'dir':((-.08,-1,.10),(-.02,-1,-.28)),'point':42}},lean(-12))
+    clips.append(spline('wall_jump',[(0,W0),(.10,dip_),(.38,leap),(.48,leap),(.74,dip_),(1.05,W0)]))
+
     # postura de apresentação (tela de times): em pé, respirando
     g_=[];r_=[]; n=4*FPS
     for i in range(n+1):

@@ -174,6 +174,12 @@ func _turf() -> void:
 
 func divot() -> void: turf.restart()
 
+## leva a grama detalhada e os tufos para onde a bola está; yaw = direção do chute
+func set_spot(spot: Vector3, yaw: float) -> void:
+	var b := Basis(Vector3.UP, yaw)
+	blades.transform = Transform3D(b, Vector3(spot.x, 0, spot.z) - b * Vector3(0, 0, 11))
+	turf.transform = Transform3D(b, Vector3(spot.x, 0.03, spot.z) + b * Vector3(0, 0, 0.05))
+
 func cheer() -> void:
 	var tw := create_tween()
 	tw.tween_method(func(v): crowd_mat.set_shader_parameter("joy", v), 0.0, 1.0, 0.35)
