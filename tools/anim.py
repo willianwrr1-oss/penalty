@@ -19,6 +19,7 @@ def mat(q):
 def build(C):
     bones,bi,par,J0,align,rot = (C[k] for k in ('bones','bi','parent','J0','align','rot'))
     nb = len(bones); X,Y,Z = np.eye(3)
+    DROP = 7    # graus que o ombro cede com o braço solto
     def fk(G, root):
         p = np.zeros((nb,3)); p[0] = root
         for i in range(1,nb): p[i] = p[par[i]] + G[par[i]]@(J0[i]-J0[par[i]])
@@ -48,6 +49,9 @@ def build(C):
     for b,(s,sc,mc) in MAP.items():
         fix[b] = np.eye(3)
         if sc and mc: fix[b] = align(J0[bi[mc]]-J0[bi[b]], off[sc])
+    # clavícula: só o giro capturado sobre a postura natural do corpo. Alinhar pela direção do osso da captura,
+    # que é quase horizontal, erguia o ombro 9 cm
+    for sd in 'LR': fix['clavicle.'+sd]=np.eye(3)
     for sd in 'LR': fix['wrist.'+sd]=fix['lowerarm01.'+sd]; fix['toe2-1.'+sd]=fix['foot.'+sd]
     leg = lambda a,b,c: np.linalg.norm(a-b)+np.linalg.norm(b-c)
     k = leg(*[J0[bi[b+'.L']] for b in ('upperleg01','lowerleg01','foot')])/leg(*[Ps[b][0] for b in ('LeftUpLeg','LeftLeg','LeftFoot')])
@@ -56,6 +60,9 @@ def build(C):
     for f in rng:
         g = np.zeros((nb,3,3))
         for b in bones: g[bi[b]] = Gs[MAP[b][0]][f]@fix[b]
+        for sd in 'LR':
+            u = g[bi['upperarm01.'+sd]]@(J0[bi['lowerarm01.'+sd]]-J0[bi['upperarm01.'+sd]]); u = g[bi['spine01']].T@u/np.linalg.norm(u)
+            g[bi['clavicle.'+sd]] = g[bi['clavicle.'+sd]]@rot(Z,(-1 if sd=='L' else 1)*DROP*max(0,-u[1])+1e-9)
         G.append(g)
     roots = np.array([Ps['Hips'][f]*k for f in rng]); roots[:,[0,2]] -= roots[0,[0,2]]
     # altura: ponto mais baixo dos pés encosta no gramado durante o apoio
@@ -94,7 +101,7 @@ def build(C):
         for sd in 'LR':
             cl,ua,la,wr = (bi[b+'.'+sd] for b in ('clavicle','upperarm01','lowerarm01','wrist'))
             u,fo = (np.array(v,float) for v in arms[sd]); u/=np.linalg.norm(u); fo/=np.linalg.norm(fo)
-            up = max(0,(chest.T@u)[1]); g[cl]=chest@rot(Z,(1 if sd=='L' else -1)*28*up)
+            up = max(0,(chest.T@u)[1]); g[cl]=chest@rot(Z,(1 if sd=='L' else -1)*(28*up-DROP*max(0,-(chest.T@u)[1])))
             g[ua]=align(g[cl]@(J0[la]-J0[ua]),u)@g[cl]; g[la]=align(g[ua]@(J0[wr]-J0[la]),fo)@g[ua]; g[wr]=g[la]
         p = fk(g,root)
         for sd in 'LR':
