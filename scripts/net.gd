@@ -8,8 +8,8 @@ const COLORS := ["Branca", "Cor do time", "Listrada", "Amarela"]
 const SWAYS := [["Natural", 0.50, 1.7, 2.2, 0.65, 0.25, 7.0, 0.03, 1.0], ["Esticada", 0.20, 4.2, 4.5, 0.50, 0.12, 14.0, 0.0, 1.5],
 	["Véu", 0.85, 0.85, 1.15, 0.95, 0.22, 4.0, 0.12, 0.3], ["Onda", 0.55, 1.3, 1.1, 0.70, 0.75, 5.5, 0.05, 0.6]]
 # intensidade: empurrão, amortecimento, alcance, painéis vizinhos, sobe e desce, pano inteiro, fios juntos, folga embaixo
-const POWERS := [["Suave", 1.0, 1.0, 1.0, 0.4, 0.0, 0.0, 0.30, 0.0], ["Forte", 2.3, 0.42, 1.4, 1.1, 0.50, 0.45, 0.48, 0.15],
-	["Máxima", 3.0, 0.32, 1.6, 1.4, 0.82, 0.70, 0.52, 0.30]]
+const POWERS := [["Suave", 1.0, 1.0, 1.0, 0.4, 0.0, 0.0, 0.30, 0.0], ["Média", 1.65, 0.70, 1.2, 0.75, 0.25, 0.22, 0.39, 0.07],
+	["Forte", 2.3, 0.42, 1.4, 1.1, 0.50, 0.45, 0.48, 0.15], ["Máxima", 3.0, 0.32, 1.6, 1.4, 0.82, 0.70, 0.52, 0.30]]
 const LIMIT := 1.6       # maior empurrão, em metros
 const HALF := 3.72
 const TOP := 2.35
@@ -27,7 +27,7 @@ var side := 0            # painel atingido: 0 fundo, 2 esquerda, 3 direita
 var built := ""
 
 func setup(d: Dictionary, team: Color) -> void:
-	shape = SHAPES[d.net_shape]; sway = SWAYS[d.net_sway]; power = POWERS[d.net_power]
+	shape = SHAPES[d.net_shape]; sway = SWAYS[d.net_sway]; power = POWERS[d.net_force]
 	amp = minf(sway[1] * power[1], LIMIT / 1.2); damp = sway[3] * power[2]
 	if built != shape[0]: _build()
 	var white := Color(0.86, 0.87, 0.9); var a := white; var b := white

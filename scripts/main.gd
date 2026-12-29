@@ -560,7 +560,7 @@ func show_net() -> void:
 	var g := Kit.group(side)
 	for o in [["image", "Modelo", "net_pattern", Net.PATTERNS.map(func(x): return x[0])], ["net", "Formato", "net_shape", Net.SHAPES.map(func(x): return x[0])],
 		["shirt", "Cor", "net_color", Net.COLORS], ["wind", "Balanço", "net_sway", Net.SWAYS.map(func(x): return x[0])],
-		["bolt", "Intensidade", "net_power", Net.POWERS.map(func(x): return x[0])]]:
+		["bolt", "Intensidade", "net_force", Net.POWERS.map(func(x): return x[0])]]:
 		_choice(g, o[0], o[1], o[2], o[3], range(o[3].size()))
 	if wide: # cinco linhas e o botão precisam caber na altura
 		for c in g.get_children():
@@ -1180,8 +1180,8 @@ func _selftest() -> void:
 	# a bola nunca atravessa a rede, em nenhum formato ou balanço, e a rede se mexe
 	var reach := 0.0
 	for shp in 3:
-		for sw in 12:
-			cfg.d.net_shape = shp; cfg.d.net_sway = sw % 4; cfg.d.net_power = sw / 4; apply_settings(); var was := Vector3.ZERO
+		for sw in 16:
+			cfg.d.net_shape = shp; cfg.d.net_sway = sw % 4; cfg.d.net_force = sw / 4; apply_settings(); var was := Vector3.ZERO
 			for x in [-3.3, -1.0, 0.4, 3.3]:
 				ball.position = Vector3(x, 1.6, 0); var c := {}; var vel := Vector3(x * 1.2, 1.0, -16.0); var peak := 0.0
 				for i in 180:
@@ -1194,7 +1194,7 @@ func _selftest() -> void:
 				if not c.has("caught") or peak < 0.03: push_error("REDE PARADA %s %s %s" % [shp, sw, x])
 				if ball.position.y > 0.6 or ball.position.z > 1.0: push_error("BOLA PAROU FORA DO LUGAR %s" % ball.position)
 				reach = maxf(reach, peak)
-	cfg.d.net_shape = 0; cfg.d.net_sway = 0; cfg.d.net_power = 1; apply_settings()
+	cfg.d.net_shape = 0; cfg.d.net_sway = 0; cfg.d.net_force = 1; apply_settings()
 	print("REDE OK, maior empurrão %.2f m" % reach)
 	print("TREINO ", me, " no alvo ", hits, " estado ", state)
 	assert(state == "over" and cpu.is_empty())
@@ -1402,7 +1402,7 @@ func _shots() -> void:
 		set_process(false)
 		for i in 12: _process(1.0/30.0); await get_tree().process_frame
 		var goal := OS.get_environment("CLIP") == "gol"
-		cfg.d.net_power = int(OS.get_environment("POWER")) if OS.get_environment("POWER") != "" else 1; apply_settings()
+		cfg.d.net_force = int(OS.get_environment("POWER")) if OS.get_environment("POWER") != "" else 1; apply_settings()
 		kick(Vector3(2.9, 1.7, 0) if goal else Vector3(-2.3, 1.1, 0), 0.62, -0.5 if goal else 0.0, false)
 		shot.keeper = {"goal": Vector2(2.2, 1.2) if goal else Vector2(-2.3, 1.1), "side": 1.0 if goal else -1.0,
 			"delay": 0.1, "reach": 0.25 if goal else 0.5, "time": 0.6}
