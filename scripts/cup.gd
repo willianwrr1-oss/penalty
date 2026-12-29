@@ -11,7 +11,7 @@ const TEAMS := [["", ""], ["Serra Azul", "SER"], ["Porto Velho Mar", "PVM"], ["U
 const COLORS := ["ffffff", "4aa3e0", "0d5c75", "7a3fa0", "e8b81c", "8a1f2b", "d9731a", "e8eaee", "1747a6", "0f7a3c", "5a6472", "b32018", "2b2f3a", "c2186b", "e07a10", "15171c"]
 var d := {}
 
-func _init() -> void: d = {"active": false, "slot": 0, "round": 0, "tree": [], "scores": [], "titles": 0, "played": 0, "last": ""}
+func _init() -> void: d = {"active": false, "slot": 0, "round": 0, "tree": [], "scores": [], "titles": 0, "played": 0, "last": "", "names": {}, "clean": true}
 
 func load_file() -> void:
 	if not FileAccess.file_exists(PATH): return
@@ -21,6 +21,7 @@ func load_file() -> void:
 		if got.has(k) and (typeof(got[k]) == typeof(d[k]) or typeof(d[k]) == TYPE_INT): d[k] = int(got[k]) if typeof(d[k]) == TYPE_INT else got[k]
 	# arquivo estragado não pode impedir o jogo de abrir a tela
 	if not d.tree.is_empty() and (d.tree.size() != 5 or d.scores.size() != 4 or d.tree[0].size() != 16): d.tree = []; d.scores = []; d.active = false
+	for r in d.scores.size(): d.scores[r] = d.scores[r].map(func(s): return s.map(func(x): return int(x)))
 	for r in d.tree.size(): d.tree[r] = d.tree[r].map(func(x): return int(x))
 
 func save_file() -> void:
@@ -38,10 +39,23 @@ func new_cup() -> void:
 	for r in 4:
 		var row: Array = []; row.resize(8 >> r); row.fill(-1); d.tree.append(row)
 		var sc: Array = []; sc.resize(8 >> r); sc.fill([]); d.scores.append(sc)
-	d.slot = mask; d.round = 0; d.active = true; d.last = ""; save_file()
+	d.slot = mask; d.round = 0; d.active = true; d.last = ""; d.clean = true; save_file()
 
 func rival() -> int: return d.tree[d.round][(d.slot >> d.round) ^ 1]
-func rival_name() -> String: return TEAMS[rival()][0]
+func rival_name() -> String: return name_of(rival())
+func name_of(id: int) -> String: return d.names.get(str(id), TEAMS[id][0])
+## sigla de três letras; nome trocado gera a sua
+func tag_of(id: int) -> String:
+	if not d.names.has(str(id)): return TEAMS[id][1]
+	return short(d.names[str(id)])
+static func short(n: String) -> String:
+	var w := n.strip_edges().split(" ", false)
+	if w.size() >= 3 and w[0].length() + w[1].length() + w[2].length() > 0: return (w[0].left(1) + w[1].left(1) + w[2].left(1)).to_upper()
+	return "".join(w).left(3).to_upper()
+func set_name(id: int, n: String) -> void:
+	if n == TEAMS[id][0]: d.names.erase(str(id))
+	else: d.names[str(id)] = n
+	save_file()
 func rival_color() -> Color: return Color(COLORS[rival()])
 func level() -> float: return LEVELS[d.round]
 func round_name() -> String: return ROUNDS[d.round]

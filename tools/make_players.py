@@ -96,14 +96,28 @@ for side in 'LR':
     if np.cross(across, d)@thumb < 0: across = -across
     for f in '2345':
         for k,deg in (('1',18),('2',30),('3',22)): spin[f'finger{f}-{k}.{side}'] = (across, deg)
+def smoothstep_(a,b,x): t=min(max((x-a)/(b-a),0),1); return t*t*(3-2*t)
 # expressão tranquila: pálpebras relaxadas e boca fechada
 X_ = np.array([1.,0,0])
 for side in 'LR':
-    spin['orbicularis03.'+side] = (X_, 6.2); spin['orbicularis04.'+side] = (X_, -4)
+    spin['orbicularis03.'+side] = (X_, 5.6); spin['orbicularis04.'+side] = (X_, -4.0)
 spin['jaw'] = (X_, -3.2)
 rest = pose({}, spin)
 _eyes = np.array(sorted({i for t in eye_tris for i in t}))
 rest[_eyes] = V[_eyes]
+# rosto mais fino: bochechas para dentro e para trás, maçãs e queixo preservados
+G_ = lambda v,c,s: np.exp(-((v-c)/s)**2)
+for i in range(len(rest)):
+    x,yy,z = V[i]
+    if yy < 7.35 or yy > 9.2 or z < -.1: continue
+    front = smoothstep_(-.1,.45,z); side = smoothstep_(.12,.45,abs(x))
+    k = G_(yy,8.16,.34)*front*side
+    rest[i,0] -= np.sign(x)*k*(.016+.066*min(abs(x),.9)); rest[i,2] -= k*.010*G_(abs(x),.42,.28)
+    lips = G_(yy,8.10,.17)*G_(x,0,.34)*(z > 1.0)          # lábios menos projetados e boca mais larga
+    rest[i,2] -= .035*lips; rest[i,0] += x*.13*lips
+    # órbitas menos fundas: a sombra em volta do olho o fazia parecer enorme de longe
+    rest[i,2] += front*(.060*G_(abs(x),.30,.20)*G_(yy,9.06,.075)+.045*G_(abs(x),.12,.07)*G_(yy,8.90,.12)+.035*G_(abs(x),.31,.18)*G_(yy,8.62,.08))
+    rest[i,1] -= .018*G_(yy,7.72,.16)*G_(x,0,.35)*front     # queixo um pouco mais longo
 for i in range(len(rest)):   # cantos da boca um pouco para cima
     x,yy,z = V[i]
     if z > .9 and abs(yy-8.10) < .3: rest[i,1] += .035*np.exp(-((abs(x)-.27)/.10)**2-((yy-8.10)/.10)**2)
@@ -157,6 +171,11 @@ for it in range(int(ITER.max())):
     P = q
 N = normals(P)
 P = P + N*infl[:,None]; N = normals(P)
+for i in sets[0]:   # luz mais uniforme em volta dos olhos e nos cantos da boca
+    x,yy,z = V[i]
+    if z < .5: continue
+    k = max(.72*G_(abs(x),.30,.24)*G_(yy,8.88,.24), .55*G_(abs(x),.27,.12)*G_(yy,8.10,.08))
+    n = N[i]*(1-k)+unit((np.sign(x)*.42*min(abs(x)/.3,1.3),.12,1))*k; N[i] = n/np.linalg.norm(n)
 M = lambda p: (np.asarray(p)-[0,floor,0])*scale      # unidades do MakeHuman -> metros
 
 # ---------- esqueleto reduzido ----------

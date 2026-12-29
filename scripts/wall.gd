@@ -46,12 +46,18 @@ func advance(dt: float) -> void:
 		for r in rows: r.advance(dt)
 
 ## a bola bateu em alguém entre a e b?
-func blocks(a: Vector3, b: Vector3) -> bool:
+## salto previsto alguns instantes depois do chute
+func future_lift(i: int, time: float) -> float:
+	var c: Dictionary = Athlete.data.clips.wall_jump; var f := clampi(int(time * [1.0, 0.94][i % 2] * c.fps), 0, c.frames - 1)
+	return maxf(c.root[f].y - c.root[0].y, 0.0)
+
+## with_jump_at: usa o salto previsto nesse instante, para avisar antes do chute
+func blocks(a: Vector3, b: Vector3, with_jump_at := -1.0) -> bool:
 	if count == 0: return false
 	var da := (a - origin).dot(ahead) - DIST; var db := (b - origin).dot(ahead) - DIST
 	if da > 0.0 or db < 0.0 or is_equal_approx(da, db): return false
 	var p := a.lerp(b, da / (da - db)); var lateral := (p - origin).dot(along)
 	for i in count:
-		var lift: float = maxf(rows[i % 2].lift(), 0.0) if jumping else 0.0
+		var lift: float = future_lift(i, with_jump_at) if with_jump_at >= 0.0 else (maxf(rows[i % 2].lift(), 0.0) if jumping else 0.0)
 		if absf(lateral - offset_of(i)) < 0.34 and p.y < 1.88 + lift and p.y > lift - 0.08: return true
 	return false

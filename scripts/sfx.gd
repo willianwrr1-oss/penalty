@@ -1,39 +1,51 @@
 extends Node
-## Sons gerados em código (sem arquivos de áudio).
-var enabled := true
+## Sons gravados (assets/sfx, todos em domínio público; origem em CREDITOS.md).
+const DIR := "res://assets/sfx/"
+# variações de cada som e volume em dB
+const BANK := {"kick": [["kick_1", "kick_2"], -1.0], "post": [["post"], 1.0], "goal": [["goal_1", "goal_2", "goal_3", "goal_4"], 1.0], "ooh": [["ooh_1"], 0.0],
+	"cheer": [["roar_1", "roar_2"], -2.0], "clap": [["clap"], -8.0], "glove": [["glove"], 3.0], "net": [["net_1", "net_2"], -9.0], "board": [["board"], -3.0],
+	"bounce": [["bounce"], -8.0], "whistle": [["whistle_1", "whistle_2"], -5.0], "fanfare": [["fanfare"], -6.0]}
+const BEDS := {"crowd_calm": -16.0, "crowd_loud": -26.0, "rain": -80.0}
+var enabled := true: set = _set_enabled
 var cache := {}
+var beds := {}
+var goalset := {}
+var last := {}
 
-func _make(kind: String) -> AudioStreamWAV:
-	var rate := 22050
-	var dur: float = {"kick":0.18, "post":0.5, "goal":2.4, "save":1.0, "whistle":0.55, "net":0.4, "fanfare":3.4}[kind]
-	var n := int(rate * dur)
-	var data := PackedByteArray(); data.resize(n * 2)
-	var rng := RandomNumberGenerator.new(); rng.seed = hash(kind)
-	var low := 0.0
-	for i in n:
-		var t := float(i) / rate; var s := 0.0
-		low = lerpf(low, rng.randf_range(-1,1), 0.16)
-		match kind:
-			"kick": s = sin(TAU*(110.0*t - 180.0*t*t)) * exp(-t*26.0) + low*exp(-t*60.0)
-			"post": s = (sin(TAU*523.0*t) + 0.6*sin(TAU*1307.0*t)) * 0.5 * exp(-t*9.0)
-			"goal": s = low * 2.2 * minf(t*5.0, 1.0) * clampf((dur-t)/1.2, 0.0, 1.0) * (0.85 + 0.15*sin(TAU*5.0*t))
-			"save": s = low * 1.6 * minf(t*8.0, 1.0) * exp(-t*3.0)
-			"net": s = (low*0.5 + rng.randf_range(-0.25,0.25)) * minf(t*40.0, 1.0) * exp(-t*11.0)
-			"fanfare":
-				# acorde ascendente de metais: dó, mi, sol e o dó de cima sustentado
-				for k in [[0.0,0.28,523.3],[0.30,0.28,659.3],[0.60,0.28,784.0],[0.90,2.3,1046.5],[0.90,2.3,784.0],[0.90,2.3,523.3]]:
-					var u: float = t - k[0]
-					if u > 0.0 and u < k[1]:
-						var amp := minf(u * 30.0, 1.0) * clampf((k[1] - u) * 6.0, 0.0, 1.0)
-						for h2 in 5: s += sin(TAU * k[2] * 0.5 * (h2 + 1) * u + 0.4 * sin(TAU * 5.0 * u)) * amp * 0.11 / (h2 + 1)
-			"whistle": s = 0.35 * sin(TAU*2850.0*t + 3.0*sin(TAU*38.0*t)) * clampf((dur-t)*20.0, 0.0, 1.0)
-		data.encode_s16(i*2, int(clampf(s, -1.0, 1.0) * 28000.0))
-	var w := AudioStreamWAV.new()
-	w.format = AudioStreamWAV.FORMAT_16_BITS; w.mix_rate = rate; w.data = data
-	return w
+func _ready() -> void:
+	if AudioServer.get_bus_effect_count(0) == 0: # gol, torcida e chute somados não podem estourar
+		var lim := AudioEffectHardLimiter.new(); lim.ceiling_db = -1.0; lim.pre_gain_db = 0.0; AudioServer.add_bus_effect(0, lim)
+	for k in BEDS:
+		var p := AudioStreamPlayer.new(); p.stream = _stream(k); add_child(p)
+		if p.stream is AudioStreamOggVorbis: p.stream.loop = true
+		p.volume_db = -80.0; beds[k] = p; goalset[k] = BEDS[k]
+	_set_enabled(enabled)
 
-func play(kind: String) -> void:
-	if not enabled: return
-	if not cache.has(kind): cache[kind] = _make(kind)
-	var p := AudioStreamPlayer.new(); add_child(p)
-	p.stream = cache[kind]; p.finished.connect(p.queue_free); p.play()
+func _stream(n: String) -> AudioStream:
+	if not cache.has(n): cache[n] = load(DIR + n + ".ogg")
+	return cache[n]
+
+func _set_enabled(on: bool) -> void:
+	enabled = on
+	for k in beds:
+		if on and not beds[k].playing: beds[k].play(randf() * 8.0)
+		elif not on: beds[k].stop()
+
+## clima da torcida: 0 quieta, 1 cobrança prestes a sair, 2 festa
+func mood(level: float) -> void:
+	goalset["crowd_calm"] = lerpf(-17.0, -12.0, clampf(level, 0.0, 1.0))
+	goalset["crowd_loud"] = lerpf(-28.0, -10.0, clampf(level / 2.0, 0.0, 1.0))
+
+func raining(on: bool) -> void: goalset["rain"] = -12.0 if on else -80.0
+
+func _process(dt: float) -> void:
+	for k in beds: beds[k].volume_db = move_toward(beds[k].volume_db, goalset[k], dt * (60.0 if beds[k].volume_db < -40.0 else 14.0))
+
+func play(kind: String, gain := 0.0) -> void:
+	if not enabled or not BANK.has(kind): return
+	var names: Array = BANK[kind][0]; var i := randi() % names.size()
+	if names.size() > 1 and i == last.get(kind, -1): i = (i + 1) % names.size()   # não repete a mesma gravação em seguida
+	last[kind] = i
+	var p := AudioStreamPlayer.new(); add_child(p); p.stream = _stream(names[i]); p.volume_db = BANK[kind][1] + gain
+	if kind in ["kick", "bounce", "board", "post", "net", "glove"]: p.pitch_scale = randf_range(0.94, 1.06)
+	p.finished.connect(p.queue_free); p.play()

@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode diffuse_lambert, specular_disabled;
 uniform float joy = 0.0;
+uniform float light = 1.0;   // de dia as roupas aparecem mais claras
 varying flat float id;
 varying flat float part;
 float h(float n){ return fract(sin(n*91.345)*47453.5453); }
@@ -17,7 +18,7 @@ void vertex(){
 }
 void fragment(){
  vec3 skin=mix(vec3(0.16,0.08,0.05),vec3(0.48,0.29,0.20),h(id*13.0));
- vec3 c=COLOR.rgb;
+ vec3 c=COLOR.rgb*light;
  if(part>0.5 && part<1.5) c=skin;
  else if(part>1.5 && part<2.5) c=mix(vec3(0.015),vec3(0.12,0.07,0.03),step(0.7,h(id*7.0)));
  ALBEDO=c; ROUGHNESS=1.0;

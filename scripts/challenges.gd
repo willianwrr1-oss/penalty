@@ -4,9 +4,12 @@ const PATH := "user://desafios.json"
 # bola: gomos escuros, fundo, desenho (0 gomos, 1 redemoinho), metal, brilho próprio
 const BALLS := [{"name": "Clássica", "ink": "050505", "base": "ededed"}, {"name": "Brasa", "ink": "5a0f05", "base": "ff6a12"},
 	{"name": "Cometa", "ink": "19c8ff", "base": "142a6b", "glow": 0.25}, {"name": "Redemoinho", "ink": "e0217a", "base": "f4f4f8", "style": 1},
-	{"name": "Noturna", "ink": "101418", "base": "b6f21c", "glow": 0.35}, {"name": "Ouro", "ink": "8a5a08", "base": "ffc93a", "metal": 0.35, "glow": 0.12}]
-const BOOTS := [{"name": "Branca", "color": "f2f2f7"}, {"name": "Neon", "color": "c4ff1f"}, {"name": "Trovão", "color": "1470ff"}, {"name": "Fogo", "color": "ff3a14"}, {"name": "Dourada", "color": "ffc02a"}]
-const KITS := [{"name": "Liso"}, {"name": "Listrado"}, {"name": "Faixa"}, {"name": "Metades"}]
+	{"name": "Noturna", "ink": "101418", "base": "b6f21c", "glow": 0.35}, {"name": "Ouro", "ink": "8a5a08", "base": "ffc93a", "metal": 0.35, "glow": 0.12},
+	{"name": "Galáxia", "ink": "7b2cff", "base": "120a33", "style": 1, "glow": 0.3}, {"name": "Titânio", "ink": "3a4048", "base": "aab2bd", "metal": 0.6}, {"name": "Diamante", "ink": "e8fbff", "base": "5fd4ff", "metal": 0.25, "glow": 0.3},
+	{"name": "Campeã", "ink": "b3122a", "base": "ffd34d", "metal": 0.3, "glow": 0.18}]
+const BOOTS := [{"name": "Branca", "color": "f2f2f7"}, {"name": "Neon", "color": "c4ff1f"}, {"name": "Trovão", "color": "1470ff"}, {"name": "Fogo", "color": "ff3a14"}, {"name": "Dourada", "color": "ffc02a"},
+	{"name": "Violeta", "color": "8a2be2"}, {"name": "Prata", "color": "aeb8c4"}, {"name": "Carbono", "color": "22262d"}, {"name": "Turquesa", "color": "12c9b4"}]
+const KITS := [{"name": "Liso"}, {"name": "Listrado"}, {"name": "Faixa"}, {"name": "Metades"}, {"name": "Xadrez"}, {"name": "Degradê"}, {"name": "Argolas"}, {"name": "Realeza"}]
 const KINDS := {"ball": ["Bola", BALLS], "boot": ["Chuteira", BOOTS], "kit": ["Uniforme", KITS]}
 const LIST := [
 	{"id": "gols", "title": "Artilheiro", "text": "Marque 10 gols", "n": 10, "prize": ["ball", 1]},
@@ -20,7 +23,19 @@ const LIST := [
 	{"id": "perfeita", "title": "Sem errar", "text": "Vença uma disputa sem perder cobrança", "n": 1, "prize": ["kit", 1]},
 	{"id": "vitorias", "title": "Cinco vitórias", "text": "Vença 5 disputas de pênaltis", "n": 5, "prize": ["kit", 2]},
 	{"id": "semi", "title": "Entre os quatro", "text": "Chegue à semifinal do campeonato", "n": 1, "prize": ["kit", 3]},
-	{"id": "taca", "title": "Campeão", "text": "Ganhe o campeonato", "n": 1, "prize": ["ball", 5]}]
+	{"id": "taca", "title": "Campeão", "text": "Ganhe o campeonato", "n": 1, "prize": ["ball", 5]},
+	{"id": "gols100", "title": "Centenário", "text": "Marque 100 gols", "n": 100, "prize": ["ball", 6], "long": true},
+	{"id": "angulo25", "title": "Dono do ângulo", "text": "Marque 25 gols no ângulo", "n": 25, "prize": ["boot", 5], "long": true},
+	{"id": "falta50", "title": "Cobrador oficial", "text": "Marque 50 gols de falta", "n": 50, "prize": ["kit", 4], "long": true},
+	{"id": "longe15", "title": "Canhão", "text": "Marque 15 gols de falta a 28 metros ou mais", "n": 15, "prize": ["boot", 6], "long": true},
+	{"id": "barreira20", "title": "Fura barreira", "text": "Marque 20 gols de falta com 5 na barreira", "n": 20, "prize": ["ball", 7], "long": true},
+	{"id": "seguidos15", "title": "Implacável", "text": "Marque 15 gols seguidos no goleiro difícil", "n": 15, "prize": ["kit", 5], "long": true},
+	{"id": "dificil100", "title": "Terror do paredão", "text": "Marque 100 gols no goleiro difícil", "n": 100, "prize": ["boot", 7], "long": true},
+	{"id": "vitorias50", "title": "Veterano", "text": "Vença 50 disputas de pênaltis", "n": 50, "prize": ["kit", 6], "long": true},
+	{"id": "perfeitas10", "title": "Perfeccionista", "text": "Vença 10 disputas sem perder cobrança", "n": 10, "prize": ["boot", 8], "long": true},
+	{"id": "tacas5", "title": "Dinastia", "text": "Ganhe 5 campeonatos", "n": 5, "prize": ["kit", 7], "long": true},
+	{"id": "invicta", "title": "Taça perfeita", "text": "Ganhe um campeonato sem perder cobrança", "n": 1, "prize": ["ball", 9], "long": true},
+	{"id": "gols500", "title": "Lenda da área", "text": "Marque 500 gols", "n": 500, "prize": ["ball", 8], "long": true}]
 var count := {}
 var fresh: Array = []     # cumpridos na partida atual
 
@@ -67,10 +82,13 @@ func on_kick(e: Dictionary) -> Array:
 	out += _step("barreira", g and foul and e.wall == 5)
 	out += _step("efeito", g and foul and absf(e.bend) >= 0.9)
 	out += _step("longe", g and foul and e.distance >= 28.0)
+	out += _step("gols100", g); out += _step("gols500", g); out += _step("angulo25", g and e.angle)
+	out += _step("falta50", g and foul); out += _step("longe15", g and foul and e.distance >= 28.0); out += _step("barreira20", g and foul and e.wall == 5)
+	if e.level >= 2.0: out += _step("dificil100", g); out += _step("seguidos15", g, true)
 	save_file(); return out
 
 func on_match(won: bool, clean: bool) -> Array:
-	var out: Array = _step("vitorias", won) + _step("perfeita", won and clean); save_file(); return out
+	var out: Array = _step("vitorias", won) + _step("perfeita", won and clean) + _step("vitorias50", won) + _step("perfeitas10", won and clean); save_file(); return out
 
-func on_cup(round_won: int) -> Array:
-	var out: Array = _step("semi", round_won >= 1) + _step("taca", round_won >= 3); save_file(); return out
+func on_cup(round_won: int, clean := false) -> Array:
+	var out: Array = _step("semi", round_won >= 1) + _step("taca", round_won >= 3) + _step("tacas5", round_won >= 3) + _step("invicta", round_won >= 3 and clean); save_file(); return out

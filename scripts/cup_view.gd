@@ -8,7 +8,7 @@ var tag := "EU"
 
 func _init(c: Cup, color: Color, name: String) -> void:
 	cup = c; mine = color; mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tag = name.replace(" ", "").substr(0, 3).to_upper()
+	tag = Cup.short(name)
 	custom_minimum_size = Vector2(0, 620); size_flags_vertical = Control.SIZE_EXPAND_FILL; size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	resized.connect(_names)
 
@@ -35,7 +35,12 @@ func _names() -> void:
 			var id: int = cup.d.tree[r][i]
 			if id < 0: continue
 			var s := _cell(r); var col := Color(Kit.YELLOW if id == 0 else Color.WHITE, 0.38 if _out(r, i) else 1.0)
-			_text(tag if id == 0 else Cup.TEAMS[id][1], _at(r, i) + Vector2(12, 0), Vector2(s.x - 24, s.y), int(s.y * 0.54), col, "head")
+			var goals: Array = cup.d.scores[r][i >> 1] if r < 4 else []
+			var name: String = tag if id == 0 else cup.tag_of(id)
+			if goals.is_empty(): _text(name, _at(r, i) + Vector2(12, 0), Vector2(s.x - 24, s.y), int(s.y * 0.54), col, "head")
+			else: # sigla à esquerda, gols à direita
+				_text(name, _at(r, i) + Vector2(-s.x * 0.06, 0), Vector2(s.x * 0.62, s.y), int(minf(s.y * 0.50, s.x * 0.27)), col, "head")
+				_text(str(int(goals[i % 2])), _at(r, i) + Vector2(s.x * 0.36, 0), Vector2(s.x * 0.24, s.y), int(minf(s.y * 0.58, s.x * 0.32)), Color(Kit.YELLOW, col.a), "title")
 	_text("CAMPEÃO" if cup.champion() >= 0 else "FINAL", _at(4, 0) - Vector2(0, _cell(4).y * 0.5 + 28), Vector2(300, 50), 42, Kit.YELLOW, "title")
 	queue_redraw()
 

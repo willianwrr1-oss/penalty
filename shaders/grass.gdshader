@@ -1,5 +1,8 @@
 shader_type spatial;
 varying vec3 wp;
+uniform float snow = 0.0;
+uniform float wet = 0.0;
+uniform float light = 1.0;
 void vertex(){ wp=(MODEL_MATRIX*vec4(VERTEX,1.0)).xyz; }
 float h(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
@@ -23,5 +26,15 @@ void fragment(){
  float line=1.0-smoothstep(0.055,0.07,d);
  line=max(line,1.0-smoothstep(0.11,0.125,length(p-vec2(0,11))));
  c=mix(c,vec3(0.72)*(0.8+fine*0.3),line);
- ALBEDO=c; ROUGHNESS=0.92; SPECULAR=0.12;
+ c*=light*(1.0-wet*0.28);
+ float rough=0.92;
+ if(snow>0.0){ // neve acumulada em manchas; as linhas são limpas e pintadas de azul, como nos jogos de verdade
+  float drift=n(p*0.9)*0.5+n(p*3.3)*0.32+n(p*13.0)*0.18;
+  float path=smoothstep(0.75,0.15,d);
+  float cover=smoothstep(0.30,0.52,drift+0.10-path*0.45)*(0.80+0.20*fine);
+  c=mix(c,vec3(0.40,0.43,0.48)*(0.80+0.25*fine),cover*0.94*snow);
+  c=mix(c,vec3(0.01,0.04,0.30),line*snow);
+  rough=mix(rough,0.75,cover);
+ }
+ ALBEDO=c; ROUGHNESS=mix(rough,0.58,wet*(0.5+0.5*big)); SPECULAR=0.12+wet*0.16;
 }

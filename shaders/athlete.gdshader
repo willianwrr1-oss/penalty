@@ -51,15 +51,16 @@ void fragment(){
   c*=0.92+0.12*vn(r*4.0); rough=0.48+0.10*vn(r*9.0);
   if(part==0 && r.z>EYE_Z-0.25){
    // sobrancelha: mais baixa e grossa perto do nariz, afinando e descendo na ponta
-   float bx=(ax-0.10)/0.44; float by=EYE_Y+0.185+0.045*sin(clamp(bx,0.0,1.0)*2.5);
+   float bx=(ax-0.10)/0.44; float by=EYE_Y+0.158+0.050*sin(clamp(bx,0.0,1.0)*2.4);
    float brow=smoothstep(1.0,0.45,abs(r.y-by)/mix(0.074,0.030,clamp(bx,0.0,1.0)))*smoothstep(-0.04,0.10,bx)*smoothstep(1.02,0.80,bx);
    c=mix(c,c*0.16,brow*(0.85+0.25*vn(vec3(r.x*30.0,r.y*14.0,0.0))));
    // sombra leve na dobra da pálpebra
-   c*=1.0-0.22*smoothstep(1.0,0.2,length(vec2((ax-EYE_X)/0.22,(r.y-EYE_Y-0.10)/0.07)));
+   c*=1.0-0.14*smoothstep(1.0,0.2,length(vec2((ax-EYE_X)/0.20,(r.y-EYE_Y-0.12)/0.035)));
+   c*=1.0+0.17*smoothstep(1.0,0.1,length(vec2((ax-EYE_X+0.02)/0.30,(r.y-EYE_Y)/0.26)));   // compensa a sombra da testa
    float lip=smoothstep(1.0,0.7,length(vec2(r.x/0.24,(r.y-MOUTH_Y)/0.085)));
    c=mix(c,c*vec3(0.85,0.55,0.55),lip);
    float gap=smoothstep(1.0,0.55,length(vec2(r.x/0.27,(r.y-MOUTH_Y)/0.030))); c*=1.0-0.75*gap; rough=mix(rough,0.95,gap); spec*=1.0-gap;
-   float beard=smoothstep(MOUTH_Y+0.12,MOUTH_Y-0.25,r.y)*step(NECK_Y+0.45,r.y);
+   float beard=smoothstep(MOUTH_Y+0.12,MOUTH_Y-0.25,r.y)*smoothstep(NECK_Y+0.15,NECK_Y+0.60,r.y);
    c*=1.0-0.28*beard*0.8;
   }
   if(part==0){ // cabelo rente nas laterais, em degradê
@@ -79,9 +80,13 @@ void fragment(){
    if(pattern==1 && chest) on=step(0.5,fract(r.x*0.95+0.25));
    else if(pattern==2 && chest) on=step(abs(r.y-4.75+r.x*(back?-0.85:0.85)),0.44);
    else if(pattern==3) on=step(0.0,r.x);
+   else if(pattern==4 && chest) on=abs(step(0.5,fract(r.x*0.62+0.25))-step(0.5,fract(r.y*0.62)));      // xadrez
+   else if(pattern==5) on=chest?smoothstep(6.4,3.0,r.y):0.0;                                         // degradê
+   else if(pattern==6 && chest) on=step(0.55,fract(r.y*0.78));                                        // argolas
+   else if(pattern==7 && chest) on=step(abs(ax-1.02),0.05)+step(abs(ax-1.18),0.02);                   // filetes dourados
    // atrás, o número ganha um fundo liso para continuar legível
-   if(torso && back) on*=1.0-box(vec2(r.x,r.y-4.95),vec2(0.0),vec2(1.25,1.08));
-   c=mix(c,trim.rgb*(0.90+0.16*bump),on);
+   if(torso && back && pattern!=5 && pattern!=7) on*=1.0-box(vec2(r.x,r.y-4.95),vec2(0.0),vec2(1.25,1.08));
+   c=mix(c,(pattern==7?vec3(0.95,0.62,0.10):trim.rgb)*(0.90+0.16*bump),on);
   }
   if(torso){
    vec3 edge=trim.rgb*(0.92+0.10*bump);
@@ -95,7 +100,7 @@ void fragment(){
     vec2 e=vec2(r.x-0.74,r.y-5.22); float w=0.215*(e.y>-0.02?1.0:sqrt(max(0.0,1.0-pow((e.y+0.02)/-0.29,2.0))));
     float sh=step(abs(e.x),w)*step(e.y,0.22)*step(-0.31,e.y); float in_=step(abs(e.x),w-0.045)*step(e.y,0.175)*step(-0.25,e.y);
     c=mix(c,trim.rgb,sh); c=mix(c,mix(shirt.rgb*0.55,vec3(1.0,0.76,0.08),step(abs(e.x+e.y*0.5),0.055)),in_);
-    if(pattern!=2 && pattern!=3) c=mix(c,trim.rgb,number_at(vec2(r.x+0.74,r.y-5.18)/0.52,number)*step(0.5,float(pattern==0)));
+    if(pattern==0 || pattern==7) c=mix(c,trim.rgb,number_at(vec2(r.x+0.74,r.y-5.18)/0.52,number));
    }
   } else if(!keeper){
    c=mix(c,trim.rgb*(0.92+0.10*bump),step(SLEEVE-0.085,along));                // punho
@@ -131,9 +136,9 @@ void fragment(){
  } else if(z==6){
   c=vec3(0.7,0.73,0.76); rough=0.6;
  } else if(z==8){
-  c=vec3(0.40,0.375,0.35)*mix(0.45,1.0,smoothstep(0.17,0.02,abs(r.y-EYE_Y))); rough=0.10; spec=0.5;
-  float d=length(vec2(ax-EYE_X,r.y-EYE_Y));
-  c=mix(c,vec3(0.05,0.025,0.012),smoothstep(0.075,0.06,d)*step(EYE_Z,r.z));
+  c=vec3(0.40,0.375,0.35)*mix(0.45,1.0,smoothstep(0.17,0.02,abs(r.y-EYE_Y))); rough=0.35; spec=0.18;
+  float d=length(vec2(ax-EYE_X-0.006,r.y-EYE_Y+0.018));
+  c=mix(c,vec3(0.05,0.025,0.012),smoothstep(0.082,0.070,d)*step(EYE_Z,r.z));
  }
  ALBEDO=c; ROUGHNESS=rough; SPECULAR=spec;
  RIM=0.12; RIM_TINT=0.6;

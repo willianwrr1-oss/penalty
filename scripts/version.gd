@@ -1,5 +1,5 @@
 extends RefCounted
 ## O workflow lê NAME daqui. Troque para lançar versão nova.
-const NAME := "0.7.0"
+const NAME := "0.8.0"
 const REPO := "willianwrr1-oss/penalty"
-const NOTES := "Campeonato mata-mata com taça, 12 desafios que liberam bolas, chuteiras e uniformes, falta de frente, de longe ou do ponto que você marcar no campo. Uniforme redesenhado e rosto dos jogadores mais natural."
+const NOTES := "Sons gravados em estádio de verdade, jogo de dia, com chuva ou neve, goleiro que aprende seu canto, quadro de mira nas faltas, resultados e nomes no campeonato, 12 desafios de longo prazo, bola que bate nas placas e rostos corrigidos."
