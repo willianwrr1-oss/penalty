@@ -943,8 +943,11 @@ func _finish(result: String, goal: bool) -> void:
 		me.append(goal); streak = streak + 1 if goal else 0
 		if goal:
 			var won := Ranking.goal_points(Vector2(ball.position.x, ball.position.y), result == "NO ALVO!", shot.chip, streak, cfg.d.difficulty, keeper.visible, wall.count)
-			points += won.points
-			if hint_label: hint_label.text = "+%d pontos%s" % [won.points, "" if won.notes.is_empty() else "\n" + ", ".join(won.notes).capitalize().substr(0, 1) + ", ".join(won.notes).substr(1)]
+			# série livre não tem fim: só as primeiras 20 valem, para o Top 10 continuar justo
+			var counts: bool = not _series() or _opt("kicks") > 0 or me.size() <= Ranking.FREE_KICKS
+			if counts: points += won.points
+			if hint_label and not counts: hint_label.text = "Na série livre, valem pontos as %d primeiras cobranças" % Ranking.FREE_KICKS
+			elif hint_label: hint_label.text = "+%d pontos%s" % [won.points, "" if won.notes.is_empty() else "\n" + ", ".join(won.notes).capitalize().substr(0, 1) + ", ".join(won.notes).substr(1)]
 	if msg_label: msg_label.text = result
 	sfx.play("goal" if goal else ("post" if result == "NA TRAVE!" else "save"))
 	if cfg.d.vibration: Input.vibrate_handheld(220 if goal else 80)
@@ -969,7 +972,7 @@ func _end_training() -> void:
 
 ## resultado com pontos e colocação no Top 10
 func _show_result(title: String, detail: String, won: bool) -> void:
-	var final := Ranking.final_points(mode, points, me.size(), won)
+	var final := Ranking.final_points(mode, points, won)
 	var date := Time.get_date_dict_from_system()
 	var place := 0
 	if mode == "shootout" or me.size() >= Ranking.MIN_KICKS:
@@ -981,8 +984,7 @@ func _show_result(title: String, detail: String, won: bool) -> void:
 	v.add_child(_label(title, 96, YELLOW)); v.add_child(_label(detail, 44))
 	if _series() and _opt("targets"): v.add_child(_label("No alvo: %d" % hits, 42))
 	v.add_child(_label("%d pontos" % final, 84))
-	var how := "Média de 5 cobranças%s" % (", mais 300 pela vitória" if won else "") if mode == "shootout" else "Média de 10 cobranças"
-	v.add_child(_label(how, 34, Kit.MUTED))
+	if final != points: v.add_child(_label("%d nas cobranças + %d pela vitória" % [points, final - points], 38, Kit.MUTED))
 	if place > 0:
 		v.add_child(_label("Novo recorde!" if place == 1 else "%dº lugar no Top 10" % place, 48, Color("2ecc8f")))
 		var b := _button("Nome no ranking: " + cfg.d.player, func(): pass); b.pressed.connect(_edit_player.bind(b, place)); v.add_child(b)
@@ -1010,7 +1012,7 @@ func show_ranking() -> void:
 	else:
 		var g := Kit.group(one)
 		for i in list.size(): _rank_row(g, i + 1, list[i])
-		var note := Kit.text("Pontos pela média de 5 cobranças, mais 300 se vencer." if rank_mode == "shootout" else "Pontos pela média de 10 cobranças, para comparar séries de qualquer tamanho.", 36, Kit.MUTED)
+		var note := Kit.text("Total de pontos da disputa, mais 300 pela vitória." if rank_mode == "shootout" else "Total de pontos da série. Na série livre, valem as 20 primeiras cobranças.", 36, Kit.MUTED)
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(note)
 		one.add_child(_button("Zerar este ranking", func(): _ask("Apagar este Top 10?", "Apagar", func(): rank.clear(rank_mode); last_place[rank_mode] = 0; show_ranking())))
 	_drag_through(one)
@@ -1309,7 +1311,15 @@ func _test_ranking() -> void:
 	fail.call(again.lists.training.size() == 10 and int(again.lists.training[0].points) == 1000, "gravação em disco")
 	fail.call(Ranking.goal_points(Vector2(3.0, 2.0), false, false, 1, 1, true).points == 300, "ângulo no médio")
 	fail.call(Ranking.goal_points(Vector2(0, 1), false, false, 1, 0, false).points == 50, "sem goleiro")
-	fail.call(Ranking.final_points("training", 1000, 20, false) == 500 and Ranking.final_points("shootout", 600, 3, true) == 1300, "média")
+	fail.call(Ranking.final_points("training", 10425, false) == 10425 and Ranking.final_points("shootout", 600, true) == 900, "total")
+	# arquivo das versões antigas, em média: vira total uma única vez
+	var old := FileAccess.open(Ranking.PATH, FileAccess.WRITE)
+	old.store_string(JSON.stringify({"training": [{"name": "a", "points": 6000, "kicks": 5}, {"name": "b", "points": 5213, "kicks": 20}, {"name": "c", "points": 2000, "kicks": 40}],
+		"shootout": [{"name": "d", "points": 1140, "kicks": 10}, {"name": "e", "points": 800, "kicks": 5}]})); old.close()
+	for i in 2:
+		var conv := Ranking.new(); conv.load_file()
+		fail.call(conv.lists.training.map(func(e): return [e.name, int(e.points)]) == [["b", 10425], ["c", 4000], ["a", 3000]], "conversão %s" % [conv.lists.training])
+		fail.call(conv.lists.shootout.map(func(e): return int(e.points)) == [1980, 800], "conversão disputa %s" % [conv.lists.shootout])
 	# disputa inteira, pelo caminho do jogo
 	rank.lists = {"shootout": [], "training": [], "freekick": []}; cfg.d.kicks = 3; start("shootout")
 	var guard := 0
@@ -1325,6 +1335,14 @@ func _test_ranking() -> void:
 		while (me.size() == i or state == "result") and guard < 2000: _process(1.0/60.0); guard += 1
 	_back(); fail.call(pause_box != null, "pergunta ao encerrar"); _end_training()
 	fail.call(rank.lists.training.size() == 1 and state == "over", "treino livre no ranking")
+	fail.call(int(rank.lists.training[0].points) == points, "ranking diferente do placar")
+	# livre: da 21ª em diante não soma
+	start("training"); var at20 := 0
+	for i in 23:
+		kick(Vector3(1.0, 1.0, 0), 0.5, 0.0, false); guard = 0
+		while (me.size() == i or state == "result") and guard < 2000: _process(1.0/60.0); guard += 1
+		if i == 19: at20 = points
+	fail.call(at20 > 0 and points == at20, "limite da série livre %d %d" % [at20, points])
 	print("RANKING OK ", rank.lists.shootout.map(func(e): return e.points), rank.lists.training.map(func(e): return e.points))
 	for md in ["shootout", "training", "freekick"]: rank_mode = md; show_ranking()
 	rank.lists = kept; rank.save_file(); cfg.d.kicks = 5; cfg.d.tr_keeper = true
