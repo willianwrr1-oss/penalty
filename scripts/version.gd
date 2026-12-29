@@ -1,5 +1,5 @@
 extends RefCounted
 ## O workflow lê NAME daqui. Troque para lançar versão nova.
-const NAME := "0.6.0"
+const NAME := "0.6.1"
 const REPO := "willianwrr1-oss/penalty"
-const NOTES := "Modo Cobrança de falta: canto esquerdo ou direito da área, barreira que pula, controle de altura e Top 10 próprio."
+const NOTES := "Rede balança muito mais quando a bola entra, com nova opção de intensidade: Normal, Forte e Máxima."

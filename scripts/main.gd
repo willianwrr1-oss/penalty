@@ -277,6 +277,8 @@ func _follow_ball(dt: float) -> void:
 	var zoom := 0.90
 	if spot != SPOT: # falta: fecha no gol enquanto a bola viaja
 		look = Vector3(0, 1.0, 0).lerp(ball.position, 0.12); zoom = 0.52
+	if shot.has("goal"): # chega perto da rede para ver o balanço
+		look = Vector3(0, 1.15, -1.0).lerp(ball.position, 0.30); zoom = 0.62 if spot == SPOT else 0.36
 	cam_now = cam_now.lerp(look, 1.0 - exp(-4.0 * dt))
 	cam.fov = lerpf(cam.fov, cam_fov * zoom, 1.0 - exp(-2.5 * dt))
 	cam.look_at(cam_now)
@@ -557,8 +559,12 @@ func show_net() -> void:
 	var side := Kit.stack(36); body.add_child(side)
 	var g := Kit.group(side)
 	for o in [["image", "Modelo", "net_pattern", Net.PATTERNS.map(func(x): return x[0])], ["net", "Formato", "net_shape", Net.SHAPES.map(func(x): return x[0])],
-		["shirt", "Cor", "net_color", Net.COLORS], ["wind", "Balanço", "net_sway", Net.SWAYS.map(func(x): return x[0])]]:
+		["shirt", "Cor", "net_color", Net.COLORS], ["wind", "Balanço", "net_sway", Net.SWAYS.map(func(x): return x[0])],
+		["bolt", "Intensidade", "net_power", Net.POWERS.map(func(x): return x[0])]]:
 		_choice(g, o[0], o[1], o[2], o[3], range(o[3].size()))
+	if wide: # cinco linhas e o botão precisam caber na altura
+		for c in g.get_children():
+			if c is Button: c.custom_minimum_size.y = 122
 	side.add_child(_button("Ver de novo", _demo_start, true))
 	_demo_start()
 
@@ -1097,7 +1103,7 @@ func _process(dt: float) -> void:
 			if not before and shot.has("caught"): sfx.play("net")
 		if ball.position.y < 0.11: ball.position.y = 0.11; v.y = absf(v.y)*0.45; v.x *= 0.85; v.z *= 0.85
 		shot.vel = v
-		if t > 2.9: _next()
+		if t > (3.7 if shot.has("goal") else 2.9): _next()   # tempo para ver a rede balançar
 
 func _unhandled_input(e: InputEvent) -> void:
 	if state == "intro" and e is InputEventMouseButton and e.pressed:
@@ -1174,19 +1180,21 @@ func _selftest() -> void:
 	# a bola nunca atravessa a rede, em nenhum formato ou balanço, e a rede se mexe
 	var reach := 0.0
 	for shp in 3:
-		for sw in 4:
-			cfg.d.net_shape = shp; cfg.d.net_sway = sw; apply_settings()
+		for sw in 12:
+			cfg.d.net_shape = shp; cfg.d.net_sway = sw % 4; cfg.d.net_power = sw / 4; apply_settings(); var was := Vector3.ZERO
 			for x in [-3.3, -1.0, 0.4, 3.3]:
 				ball.position = Vector3(x, 1.6, 0); var c := {}; var vel := Vector3(x * 1.2, 1.0, -16.0); var peak := 0.0
 				for i in 180:
 					vel.y -= 9.8 / 60.0; ball.position += vel / 60.0; world.net._process(1.0 / 60.0)
 					vel = world.net.catch_ball(ball, vel, c); peak = maxf(peak, world.net.push())
+					if i > 12 and ball.position.distance_to(was) > 0.36: push_error("BOLA SALTOU %.2f m %s %s" % [ball.position.distance_to(was), shp, sw])
+					was = ball.position
 					if ball.position.y < 0.11: ball.position.y = 0.11; vel.y = absf(vel.y) * 0.4; vel.x *= 0.85; vel.z *= 0.85
-					if ball.position.z < -3.2 or absf(ball.position.x) > 4.7: push_error("BOLA ATRAVESSOU %s %s" % [shp, sw])
+					if ball.position.z < -3.7 or absf(ball.position.x) > 5.3: push_error("BOLA ATRAVESSOU %s %s" % [shp, sw])
 				if not c.has("caught") or peak < 0.03: push_error("REDE PARADA %s %s %s" % [shp, sw, x])
 				if ball.position.y > 0.6 or ball.position.z > 1.0: push_error("BOLA PAROU FORA DO LUGAR %s" % ball.position)
 				reach = maxf(reach, peak)
-	cfg.d.net_shape = 0; cfg.d.net_sway = 0; apply_settings()
+	cfg.d.net_shape = 0; cfg.d.net_sway = 0; cfg.d.net_power = 1; apply_settings()
 	print("REDE OK, maior empurrão %.2f m" % reach)
 	print("TREINO ", me, " no alvo ", hits, " estado ", state)
 	assert(state == "over" and cpu.is_empty())
@@ -1260,6 +1268,15 @@ func _test_foul() -> void:
 	print("FALTA COLOCADA (%) ", placed)
 	cfg.d.difficulty = 1; aim_lift = 0.55; cfg.d.fk_wall = 4
 	print("FALTA ", seen, " gols por nível (%) ", rate)
+
+## nas telas sem rolagem, nada pode passar da borda de baixo
+func _test_fit() -> void:
+	for f in [show_menu, show_net]:
+		f.call(); await get_tree().process_frame; await get_tree().process_frame
+		var bottom := get_viewport().get_visible_rect().size.y
+		for b in root.find_children("*", "Button", true, false):
+			if b.is_visible_in_tree() and b.get_global_rect().end.y > bottom + 1.0: push_error("BOTAO FORA DA TELA %s %.0f > %.0f" % [f.get_method(), b.get_global_rect().end.y, bottom])
+	print("ENCAIXE OK %s" % ("paisagem" if wide else "retrato"))
 
 func _test_cast() -> void:
 	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "top10": show_ranking, "update": show_update}
@@ -1379,16 +1396,18 @@ func _shots() -> void:
 	var dir := OS.get_environment("SHOTS"); var kind := OS.get_environment("KIND")
 	mode = "shootout"; _hud(); state = "aim"; cfg.d.control = 0; reset_kick(); seed(4)
 	aim = Vector3(2.9, 2.0, 0); aim_curve = -1.0; _aim_ui()
+	if OS.get_environment("FIT") != "": await _test_fit(); get_tree().quit(); return
 	if OS.get_environment("CLIP") != "":
 		# gravação: rodar com --write-movie e --fixed-fps 30
 		set_process(false)
 		for i in 12: _process(1.0/30.0); await get_tree().process_frame
 		var goal := OS.get_environment("CLIP") == "gol"
+		cfg.d.net_power = int(OS.get_environment("POWER")) if OS.get_environment("POWER") != "" else 1; apply_settings()
 		kick(Vector3(2.9, 1.7, 0) if goal else Vector3(-2.3, 1.1, 0), 0.62, -0.5 if goal else 0.0, false)
 		shot.keeper = {"goal": Vector2(2.2, 1.2) if goal else Vector2(-2.3, 1.1), "side": 1.0 if goal else -1.0,
 			"delay": 0.1, "reach": 0.25 if goal else 0.5, "time": 0.6}
 		if goal: shot.target = Vector3(3.2, 2.0, 0)
-		for i in 138: _process(1.0/30.0); await get_tree().process_frame
+		for i in 160: _process(1.0/30.0); await get_tree().process_frame
 		get_tree().quit(); return
 	if OS.get_environment("FOUL") != "":
 		set_process(false)

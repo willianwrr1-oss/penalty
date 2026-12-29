@@ -15,6 +15,10 @@ uniform float ripple = 0.25;
 uniform float ripple_speed = 7.0;
 uniform float sag = 0.03;
 uniform float breeze = 0.012;
+uniform float heave = 0.0;            // sobe e desce da malha, o que mais aparece de frente
+uniform float billow = 0.0;           // o pano inteiro enche e esvazia depois da batida
+uniform float gather = 0.30;          // fios puxados em volta da bola
+uniform float loose = 0.0;            // folga da barra de baixo
 uniform int pattern = 0;               // 0 quadrada, 1 hexagonal, 2 losango
 uniform float cell = 0.12;
 uniform float thread = 0.011;
@@ -27,16 +31,25 @@ float swing(float t){
 }
 varying float push;
 void vertex(){
- float m=pow(max(sin(3.14159265*UV.x)*sin(3.14159265*UV.y),0.0),0.45);   // presa nas bordas
+ float hem=outward.y>0.5?0.0:loose*smoothstep(0.5,1.0,UV.y);
+ float m=pow(max(sin(3.14159265*UV.x)*max(sin(3.14159265*UV.y),hem),0.0),0.45);   // presa nas bordas
  vec3 d=VERTEX-hit; float r=length(d);
  float bell=exp(-r*r/(2.0*spread*spread));
  float s=swing(since);
  float wave=ripple*sin(ripple_speed*2.2*since-r*4.5)*exp(-damping*0.8*since)*smoothstep(0.0,0.12,since-r*0.06)*exp(-r*0.35);
- float move=amp*force*gain*(bell*s+wave);
+ float k=max(since-RISE,0.0); float late=exp(-damping*0.7*k);
+ float whole=billow*sin(6.2831853*freq*0.8*k)*late*cos(3.14159265*(UV.x-0.5));
+ float move=amp*force*gain*(bell*s+wave+whole);
  float idle=sag+breeze*sin(TIME*1.7+VERTEX.x*1.3+VERTEX.y*1.9);
  push=bell*max(s,0.0)*force*gain*m;
  vec3 inplane=d-outward*dot(d,outward);
- VERTEX+=outward*(move+idle)*m-inplane*0.30*bell*max(s,0.0)*force*gain*m;   // os fios se juntam em volta da bola
+ VERTEX+=outward*(move+idle)*m-inplane*gather*bell*max(s,0.0)*force*gain*m;   // os fios se juntam em volta da bola
+ // onda na própria malha: sai do ponto da batida e corre até as bordas
+ float reach=smoothstep(0.0,0.10,since-r*0.07);
+ float ride=sin(6.2831853*freq*1.15*since-r*2.2)*exp(-damping*0.75*since)*exp(-r*0.16)*reach;
+ vec3 up=outward.y>0.5?vec3(0.0,0.0,1.0):vec3(0.0,1.0,0.0);
+ VERTEX+=(up*ride+inplane/max(r,0.35)*ride*0.45)*heave*force*gain*m;
+ VERTEX.y=max(VERTEX.y,0.01);
 }
 void fragment(){
  vec2 p=UV*size/cell; float dist;

@@ -7,12 +7,19 @@ const COLORS := ["Branca", "Cor do time", "Listrada", "Amarela"]
 # amplitude, frequência, amortecimento, abertura, onda, velocidade da onda, folga, devolução da bola
 const SWAYS := [["Natural", 0.50, 1.7, 2.2, 0.65, 0.25, 7.0, 0.03, 1.0], ["Esticada", 0.20, 4.2, 4.5, 0.50, 0.12, 14.0, 0.0, 1.5],
 	["Véu", 0.85, 0.85, 1.15, 0.95, 0.22, 4.0, 0.12, 0.3], ["Onda", 0.55, 1.3, 1.1, 0.70, 0.75, 5.5, 0.05, 0.6]]
+# intensidade: empurrão, amortecimento, alcance, painéis vizinhos, sobe e desce, pano inteiro, fios juntos, folga embaixo
+const POWERS := [["Suave", 1.0, 1.0, 1.0, 0.4, 0.0, 0.0, 0.30, 0.0], ["Forte", 2.3, 0.42, 1.4, 1.1, 0.50, 0.45, 0.48, 0.15],
+	["Máxima", 3.0, 0.32, 1.6, 1.4, 0.82, 0.70, 0.52, 0.30]]
+const LIMIT := 1.6       # maior empurrão, em metros
 const HALF := 3.72
 const TOP := 2.35
 const RISE := 0.09
 var mats: Array[ShaderMaterial] = []
 var shape: Array = SHAPES[0]
 var sway: Array = SWAYS[0]
+var power: Array = POWERS[1]
+var amp := 0.5
+var damp := 2.2
 var since := 100.0
 var hit := Vector3.ZERO
 var force := 0.0
@@ -20,7 +27,8 @@ var side := 0            # painel atingido: 0 fundo, 2 esquerda, 3 direita
 var built := ""
 
 func setup(d: Dictionary, team: Color) -> void:
-	shape = SHAPES[d.net_shape]; sway = SWAYS[d.net_sway]
+	shape = SHAPES[d.net_shape]; sway = SWAYS[d.net_sway]; power = POWERS[d.net_power]
+	amp = minf(sway[1] * power[1], LIMIT / 1.2); damp = sway[3] * power[2]
 	if built != shape[0]: _build()
 	var white := Color(0.86, 0.87, 0.9); var a := white; var b := white
 	match int(d.net_color):
@@ -29,8 +37,9 @@ func setup(d: Dictionary, team: Color) -> void:
 		3: a = Color("ffd21f"); b = a
 	var p: Array = PATTERNS[d.net_pattern]
 	for m in mats:
-		for kv in [["pattern", p[1]], ["cell", p[2]], ["thread", p[3]], ["color_a", a], ["color_b", b], ["amp", sway[1]], ["freq", sway[2]],
-			["damping", sway[3]], ["spread", sway[4]], ["ripple", sway[5]], ["ripple_speed", sway[6]], ["sag", sway[7]],
+		for kv in [["pattern", p[1]], ["cell", p[2]], ["thread", p[3]], ["color_a", a], ["color_b", b], ["amp", amp], ["freq", sway[2]],
+			["damping", damp], ["spread", sway[4] * power[3]], ["ripple", sway[5]], ["ripple_speed", sway[6]], ["sag", sway[7]],
+			["heave", power[5] * sway[1] / 0.5], ["billow", power[6]], ["gather", power[7]], ["loose", power[8]],
 			["breeze", 0.045 if d.wind else 0.012]]: m.set_shader_parameter(kv[0], kv[1])
 
 func _build() -> void:
@@ -77,10 +86,10 @@ func back_z(y: float) -> float:
 	return -lerpf(shape[2], shape[1], clampf(y / TOP, 0.0, 1.0))
 
 func strike(at: Vector3, speed: float, panel := 0) -> void:
-	hit = at; since = 0.0; side = panel; force = clampf(speed / 15.0, 0.35, 1.2)
+	hit = at; since = 0.0; side = panel; force = clampf(speed / 15.0, 0.35 if power[1] == 1.0 else 0.6, 1.2)
 	for i in mats.size():
 		mats[i].set_shader_parameter("hit", at); mats[i].set_shader_parameter("force", force)
-		mats[i].set_shader_parameter("gain", 1.0 if i == panel else 0.4)
+		mats[i].set_shader_parameter("gain", 1.0 if i == panel else power[4])
 	_process(0.0)
 
 func still() -> void:
@@ -90,17 +99,19 @@ func still() -> void:
 func _process(dt: float) -> void:
 	if since >= 100.0 and dt > 0.0: return
 	since += dt
-	if since > 8.0: since = 100.0
+	if since > 12.0: since = 100.0
 	for m in mats: m.set_shader_parameter("since", since)
 
 ## quanto a rede está empurrada no ponto da batida (mesma conta do shader)
 func push() -> float:
 	var u := (hit.x + HALF) / (2.0 * HALF) if side == 0 else 0.5
 	var v := 1.0 - hit.y / TOP
-	var m := pow(maxf(sin(PI * clampf(u, 0, 1)) * sin(PI * clampf(v, 0, 1)), 0.0), 0.45)
+	var m := pow(maxf(sin(PI * clampf(u, 0, 1)) * maxf(sin(PI * clampf(v, 0, 1)), power[8] * smoothstep(0.5, 1.0, v)), 0.0), 0.45)
 	var s := sin(PI / 2.0 * since / RISE)
-	if since >= RISE: s = cos(TAU * sway[2] * (since - RISE)) * exp(-sway[3] * (since - RISE))
-	return (sway[1] * force * s + sway[7]) * m
+	if since >= RISE: s = cos(TAU * sway[2] * (since - RISE)) * exp(-damp * (since - RISE))
+	var k := maxf(since - RISE, 0.0)
+	var whole: float = power[6] * sin(TAU * sway[2] * 0.8 * k) * exp(-damp * 0.7 * k) * cos(PI * (u - 0.5))
+	return (amp * force * (s + whole) + sway[7]) * m
 
 ## a rede recebe, segura e devolve a bola; altera c (dados da batida) e devolve a velocidade
 func catch_ball(ball: Node3D, vel: Vector3, c: Dictionary) -> Vector3:
@@ -122,10 +133,14 @@ func catch_ball(ball: Node3D, vel: Vector3, c: Dictionary) -> Vector3:
 		vel = Vector3(0, maxf(vel.y * 0.80, -1.6), 0)
 		if since > hold:
 			c.free = true
-			if side == 0: vel.z = sway[8]
-			else: vel.x = -signf(p.x) * float(sway[8])
+			var back: float = sway[8]
+			if side == 0: vel.z = back
+			else: vel.x = -signf(p.x) * back
 	else:
-		if p.z < back_z(p.y) + r: p.z = back_z(p.y) + r; vel.z = maxf(vel.z, 0.0)
-		if absf(p.x) > HALF - r: p.x = signf(p.x) * (HALF - r); vel.x = 0.0
+		# a rede ainda pode estar cheia: a bola volta junto com ela, sem salto
+		var room := maxf(push(), 0.0)
+		var deep := back_z(p.y) + r - (room if side == 0 else 0.0); var wide := HALF - r + (room if side != 0 else 0.0)
+		if p.z < deep: p.z = deep; vel.z = maxf(vel.z, 0.0)
+		if absf(p.x) > wide: p.x = signf(p.x) * wide; vel.x = 0.0
 	ball.position = p
 	return vel
