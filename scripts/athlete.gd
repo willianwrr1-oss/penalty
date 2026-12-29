@@ -125,6 +125,7 @@ func use_materials() -> void:
 				var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 				off.albedo_color = Color(0,0,0,0); _paint(s, off); continue
 		m.set_shader_parameter("part", data.parts[s]); m.set_shader_parameter("noise", _noise())
+		m.set_shader_parameter("digits", load("res://assets/ui/digits.svg"))
 		m.set_shader_parameter("bones", bones)
 		_paint(s, m); mats.append(m)
 
@@ -137,12 +138,12 @@ func show_hair(on: bool) -> void:
 		var off := StandardMaterial3D.new(); off.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		off.albedo_color = Color(0,0,0,0); _paint(i, off)
 
-func dress(shirt: Color, shorts: Color, socks: Color, keeper := false, skin := Color(0.55,0.33,0.22), number := 10) -> void:
-	dressed = [shirt, shorts, socks, keeper, skin, number]
+func dress(shirt: Color, shorts: Color, socks: Color, keeper := false, skin := Color(0.55,0.33,0.22), number := 10, boot := Color(0.95,0.95,0.97), pattern := 0) -> void:
+	dressed = [shirt, shorts, socks, keeper, skin, number, boot, pattern]
 	var trim := Color(0.93,0.93,0.95) if shirt.v < 0.8 or shirt.s > 0.5 else Color(0.06,0.08,0.18)
 	var values := {"skin": skin, "shirt": shirt, "shorts": shorts, "socks": socks, "trim": trim,
 		"number": number, "keeper": keeper, "hair_length": 0.006 if keeper else 0.013,
-		"boot": Color(0.75,0.95,0.12) if keeper else Color(0.95,0.95,0.97)}
+		"boot": Color(0.75,0.95,0.12) if keeper else boot, "pattern": pattern}
 	for m in mats:
 		for key in values: m.set_shader_parameter(key, values[key])
 
@@ -201,6 +202,13 @@ func _send_bones() -> void:
 		bones[b*3+1] = Vector4(m.basis.x.y, m.basis.y.y, m.basis.z.y, m.origin.y)
 		bones[b*3+2] = Vector4(m.basis.x.z, m.basis.y.z, m.basis.z.z, m.origin.z)
 	for m in mats: m.set_shader_parameter("bones", bones)
+
+## meio entre os dois punhos, para o que o jogador segura
+func hands() -> Vector3:
+	var p := Vector3.ZERO
+	for sd in ["L", "R"]:
+		var b: int = data.names.find("wrist." + sd); p += pose[b].origin * 0.5
+	return skel.global_transform * p
 
 func hips() -> Vector3:
 	return skel.global_transform * last_root

@@ -202,6 +202,16 @@ def build(C):
         g_.append(g); r_.append(r)
     clips.append(clip('pose',g_,r_))
 
+    # cerimônia: ergue a taça e comemora com ela no alto
+    CH=A((.42,-.86,.30),(-.55,.18,.82),(-.42,-.86,.30),(.55,.18,.82)); UPA=lambda k:A((.30,.90,.34+k),(-.20,1,.10),(-.30,.90,.34+k),(.20,1,.10))
+    low_=make(hp(0,-.02),lean(4),lean(10),CH,st,lean(22)); dip2=make(hp(0,-.14),lean(14),lean(16),CH,st,lean(6)); top_=make(hp(0,.0),lean(-2),lean(-8),UPA(0),st,lean(-16))
+    clips.append(spline('lift',[(0,low_),(.7,low_),(1.0,dip2),(1.45,top_),(1.9,top_)]))
+    g_=[];r_=[]; n=2*FPS
+    for i in range(n+1):
+        a=2*np.pi*i/n; q,w=abs(np.sin(a)),np.sin(a)
+        g,r=make(hp(.03*w,-.055*q,0),lean(-2+5*q,0,2*w),lean(-8+4*q,5*w,2*w),UPA(.06*q),st,lean(-16+4*q,8*w)); g_.append(g); r_.append(r)
+    clips.append(clip('hold',g_,r_))
+
     # espelhos
     M_=np.diag([-1,1,1.]); sw=[bi[b[:-1]+('R' if b[-1]=='L' else 'L')] if b[-2:] in('.L','.R') else bi[b] for b in bones]
     d=next(c for c in clips if c['name']=='dive_l'); q=d['quat'][:,sw]*[1,-1,-1,1]

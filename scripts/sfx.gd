@@ -5,7 +5,7 @@ var cache := {}
 
 func _make(kind: String) -> AudioStreamWAV:
 	var rate := 22050
-	var dur: float = {"kick":0.18, "post":0.5, "goal":2.4, "save":1.0, "whistle":0.55, "net":0.4}[kind]
+	var dur: float = {"kick":0.18, "post":0.5, "goal":2.4, "save":1.0, "whistle":0.55, "net":0.4, "fanfare":3.4}[kind]
 	var n := int(rate * dur)
 	var data := PackedByteArray(); data.resize(n * 2)
 	var rng := RandomNumberGenerator.new(); rng.seed = hash(kind)
@@ -19,6 +19,13 @@ func _make(kind: String) -> AudioStreamWAV:
 			"goal": s = low * 2.2 * minf(t*5.0, 1.0) * clampf((dur-t)/1.2, 0.0, 1.0) * (0.85 + 0.15*sin(TAU*5.0*t))
 			"save": s = low * 1.6 * minf(t*8.0, 1.0) * exp(-t*3.0)
 			"net": s = (low*0.5 + rng.randf_range(-0.25,0.25)) * minf(t*40.0, 1.0) * exp(-t*11.0)
+			"fanfare":
+				# acorde ascendente de metais: dó, mi, sol e o dó de cima sustentado
+				for k in [[0.0,0.28,523.3],[0.30,0.28,659.3],[0.60,0.28,784.0],[0.90,2.3,1046.5],[0.90,2.3,784.0],[0.90,2.3,523.3]]:
+					var u: float = t - k[0]
+					if u > 0.0 and u < k[1]:
+						var amp := minf(u * 30.0, 1.0) * clampf((k[1] - u) * 6.0, 0.0, 1.0)
+						for h2 in 5: s += sin(TAU * k[2] * 0.5 * (h2 + 1) * u + 0.4 * sin(TAU * 5.0 * u)) * amp * 0.11 / (h2 + 1)
 			"whistle": s = 0.35 * sin(TAU*2850.0*t + 3.0*sin(TAU*38.0*t)) * clampf((dur-t)*20.0, 0.0, 1.0)
 		data.encode_s16(i*2, int(clampf(s, -1.0, 1.0) * 28000.0))
 	var w := AudioStreamWAV.new()

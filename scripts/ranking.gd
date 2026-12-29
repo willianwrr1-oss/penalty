@@ -26,13 +26,14 @@ func save_file() -> void:
 	if f: f.store_string(JSON.stringify(data)); f.close()
 
 ## pontos de um gol; streak conta os gols seguidos, incluindo este
-static func goal_points(at: Vector2, on_target: bool, chip: bool, streak: int, level: int, has_keeper: bool, wall := 0) -> Dictionary:
+static func goal_points(at: Vector2, on_target: bool, chip: bool, streak: int, level: int, has_keeper: bool, wall := 0, far := false) -> Dictionary:
 	var pts := 100; var notes: Array = []
 	if absf(at.x) > 2.5 and at.y > 1.6: pts += 100; notes.append("no ângulo")
 	elif absf(at.x) > 2.7: pts += 50; notes.append("no canto")
 	if on_target: pts += 100; notes.append("no alvo")
 	if chip: pts += 50; notes.append("cavadinha")
 	if wall > 0: pts += wall * 20; notes.append("barreira de %d" % wall)
+	if far: pts += 50; notes.append("de longe")
 	if streak > 1: pts += mini((streak - 1) * 20, 100); notes.append("%d seguidos" % streak)
 	var k: float = [1.0, 1.5, 2.0][level] if has_keeper else 0.5
 	return {"points": int(round(pts * k)), "notes": notes}

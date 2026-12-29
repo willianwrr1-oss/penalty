@@ -11,6 +11,7 @@ uniform vec4 boot : source_color;
 uniform vec4 trim : source_color;
 uniform int part = 0;
 uniform int number = 10;
+uniform int pattern = 0;      // camisa: 0 lisa, 1 listrada, 2 faixa, 3 metades
 varying vec3 r;
 varying float extra;
 void vertex(){
@@ -23,59 +24,88 @@ uniform sampler2D noise : repeat_enable, filter_linear_mipmap;
 float vn(vec3 p){ return texture(noise,vec2(p.x+p.z*0.6,p.y+p.z*0.2)*0.11).r; }
 float folds(vec3 p){ return texture(noise,vec2(p.x*0.12+p.y*0.05+p.z*0.10,p.y*0.055-p.x*0.03)).r; }
 float box(vec2 p, vec2 c, vec2 s){ vec2 d=abs(p-c); return step(d.x,s.x)*step(d.y,s.y); }
+uniform sampler2D digits : filter_linear_mipmap, repeat_disable;
+// algarismo da fonte do jogo; p vai de -0.5 a 0.5 na largura e na altura
 float digit(vec2 p, int d){
- const int SEG[10]={63,6,91,79,102,109,125,7,127,111};
- int m=SEG[d]; float v=0.0;
- if((m&1)!=0) v+=box(p,vec2(0,.5),vec2(.3,.08));
- if((m&2)!=0) v+=box(p,vec2(.23,.25),vec2(.08,.27));
- if((m&4)!=0) v+=box(p,vec2(.23,-.25),vec2(.08,.27));
- if((m&8)!=0) v+=box(p,vec2(0,-.5),vec2(.3,.08));
- if((m&16)!=0) v+=box(p,vec2(-.23,-.25),vec2(.08,.27));
- if((m&32)!=0) v+=box(p,vec2(-.23,.25),vec2(.08,.27));
- if((m&64)!=0) v+=box(p,vec2(0,0),vec2(.3,.07));
- return min(v,1.0);
+ if(abs(p.x)>0.5 || abs(p.y)>0.5) return 0.0;
+ return smoothstep(0.35,0.65,texture(digits,vec2((float(d)+0.5+p.x*0.98)/10.0,0.5-p.y)).r);
+}
+float number_at(vec2 p, int n){   // p em alturas do número, centrado
+ const float W=0.60;
+ return n>9 ? max(digit(vec2(p.x/W+0.46,p.y),n/10),digit(vec2(p.x/W-0.46,p.y),n%10)) : digit(vec2(p.x/W,p.y),n);
 }
 void fragment(){
  float ax=abs(r.x);
  float bump=0.0; float cloth=0.0;
  // zona: 0 pele, 1 camisa, 2 calção, 3 meião, 4 chuteira, 5 cabelo, 6 luva, 8 olho
  int z=0;
+ float along=dot(vec3(ax,r.y,r.z)-ARM_FROM,ARM_DIR)/ARM_LEN;
  float collar=NECK_Y-0.05-0.25*step(0.0,r.z)*smoothstep(0.6,0.0,ax);
  if(part==0 && r.y<collar) z=1;
- else if(part==0){ float line=EYE_Y+0.62-0.08*ax; if(r.y>line || (r.z<HEAD_Z-0.1 && r.y>EYE_Y-0.3)) z=5; }
  else if(part==1){ if(r.y>collar) z=0; else if(r.y>WAIST_Y) z=1; else if(r.y>HEM_Y) z=2; else if(r.y<SOCK_Y) z=3; }
- else if(part==7){ if(keeper || r.y>SLEEVE_Y) z=1; }
+ else if(part==7){ if(keeper || along<SLEEVE) z=1; }
  else if(part==6){ z=keeper?6:0; }
  else z=part;
  vec3 c=skin.rgb; float rough=0.55; float spec=0.3;
  if(z==0){
   c*=0.92+0.12*vn(r*4.0); rough=0.48+0.10*vn(r*9.0);
   if(part==0 && r.z>EYE_Z-0.25){
-   float brow=smoothstep(1.0,0.6,length(vec2((ax-EYE_X-0.02)/0.24,(r.y-EYE_Y-0.2-0.03*sin(ax*6.0))/0.055)));
-   c=mix(c,c*0.18,brow);
+   // sobrancelha: mais baixa e grossa perto do nariz, afinando e descendo na ponta
+   float bx=(ax-0.10)/0.44; float by=EYE_Y+0.185+0.045*sin(clamp(bx,0.0,1.0)*2.5);
+   float brow=smoothstep(1.0,0.45,abs(r.y-by)/mix(0.074,0.030,clamp(bx,0.0,1.0)))*smoothstep(-0.04,0.10,bx)*smoothstep(1.02,0.80,bx);
+   c=mix(c,c*0.16,brow*(0.85+0.25*vn(vec3(r.x*30.0,r.y*14.0,0.0))));
+   // sombra leve na dobra da pálpebra
+   c*=1.0-0.22*smoothstep(1.0,0.2,length(vec2((ax-EYE_X)/0.22,(r.y-EYE_Y-0.10)/0.07)));
    float lip=smoothstep(1.0,0.7,length(vec2(r.x/0.24,(r.y-MOUTH_Y)/0.085)));
    c=mix(c,c*vec3(0.85,0.55,0.55),lip);
-   c=mix(c,c*0.35,lip*step(abs(r.y-MOUTH_Y),0.012));
+   float gap=smoothstep(1.0,0.55,length(vec2(r.x/0.27,(r.y-MOUTH_Y)/0.030))); c*=1.0-0.75*gap; rough=mix(rough,0.95,gap); spec*=1.0-gap;
    float beard=smoothstep(MOUTH_Y+0.12,MOUTH_Y-0.25,r.y)*step(NECK_Y+0.45,r.y);
    c*=1.0-0.28*beard*0.8;
+  }
+  if(part==0){ // cabelo rente nas laterais, em degradê
+   float nz=0.05*(vn(r*22.0)-0.5);
+   float front=smoothstep(-0.05,0.05,r.y-(EYE_Y+0.64-0.10*ax)+nz);
+   float side=smoothstep(-0.12,0.42,r.y-EYE_Y+nz)*smoothstep(0.16,-0.10,r.z-HEAD_Z+nz)*step(ax,1.02-0.28*smoothstep(0.30,0.0,r.y-EYE_Y));
+   float cut=max(front,side); c=mix(c,vec3(0.012,0.008,0.006),cut*0.93); rough=mix(rough,0.8,cut); spec=mix(spec,0.12,cut);
   }
  } else if(z==1){
   c=shirt.rgb*(0.96+0.06*step(0.5,fract(r.x*4.0))); rough=0.82; spec=0.2;
   cloth=0.13; bump=folds(r); c*=0.90+0.16*bump;
-  if(part<2){
-   c=mix(c,trim.rgb,step(collar-0.22,r.y)*step(ax,0.85));
-   if(r.z<-0.2){
-    vec2 q=vec2(-r.x,r.y-(CHEST_Y+0.35))/1.15;
-    float n=number>9 ? digit(q-vec2(-.42,0),number/10)+digit(q-vec2(.42,0),number%10) : digit(q,number);
-    c=mix(c,trim.rgb,min(n,1.0));
-   } else {
-    c=mix(c,trim.rgb,box(vec2(r.x,r.y),vec2(0.7,CHEST_Y+0.55),vec2(0.17,0.2)));
+  float neck=length(vec2(ax,(r.z-0.12)*0.9));
+  bool torso=part<2; bool back=r.z<0.0;
+  if(pattern>0){
+   float on=0.0;
+   bool chest=torso || along<0.10;   // o desenho termina na costura do ombro
+   if(pattern==1 && chest) on=step(0.5,fract(r.x*0.95+0.25));
+   else if(pattern==2 && chest) on=step(abs(r.y-4.75+r.x*(back?-0.85:0.85)),0.44);
+   else if(pattern==3) on=step(0.0,r.x);
+   // atrás, o número ganha um fundo liso para continuar legível
+   if(torso && back) on*=1.0-box(vec2(r.x,r.y-4.95),vec2(0.0),vec2(1.25,1.08));
+   c=mix(c,trim.rgb*(0.90+0.16*bump),on);
+  }
+  if(torso){
+   vec3 edge=trim.rgb*(0.92+0.10*bump);
+   c=mix(c,edge,step(collar-0.17,r.y)*step(neck,0.73));                       // gola
+   c*=1.0-0.25*step(abs(r.y-collar+0.17),0.018)*step(neck,0.73);               // costura da gola
+   c=mix(c,shirt.rgb*0.72,step(1.42,ax)*step(abs(r.z-0.15),0.34)*step(r.y,5.4)); // painel lateral
+   c*=1.0-0.22*step(abs(r.y-(WAIST_Y+0.14)),0.016);                           // bainha
+   if(back) c=mix(c,trim.rgb,number_at(vec2(-r.x,r.y-4.95)/1.85,number));
+   else {
+    // escudo no peito e número pequeno do outro lado
+    vec2 e=vec2(r.x-0.74,r.y-5.22); float w=0.215*(e.y>-0.02?1.0:sqrt(max(0.0,1.0-pow((e.y+0.02)/-0.29,2.0))));
+    float sh=step(abs(e.x),w)*step(e.y,0.22)*step(-0.31,e.y); float in_=step(abs(e.x),w-0.045)*step(e.y,0.175)*step(-0.25,e.y);
+    c=mix(c,trim.rgb,sh); c=mix(c,mix(shirt.rgb*0.55,vec3(1.0,0.76,0.08),step(abs(e.x+e.y*0.5),0.055)),in_);
+    if(pattern!=2 && pattern!=3) c=mix(c,trim.rgb,number_at(vec2(r.x+0.74,r.y-5.18)/0.52,number)*step(0.5,float(pattern==0)));
    }
-  } else if(!keeper) { c=mix(c,trim.rgb,step(r.y,SLEEVE_Y+0.2)); }
+  } else if(!keeper){
+   c=mix(c,trim.rgb*(0.92+0.10*bump),step(SLEEVE-0.085,along));                // punho
+   c*=1.0-0.28*step(abs(along-SLEEVE+0.085),0.007);
+  }
  } else if(z==2){
   c=shorts.rgb; rough=0.8; spec=0.2;
   cloth=0.12; bump=folds(r*1.25); c*=0.90+0.16*bump;
   c=mix(c,trim.rgb*0.8,step(1.5,ax)*step(abs(r.z),0.22));
+  c*=1.0-0.22*step(abs(r.y-(HEM_Y+0.16)),0.018);
   c*=mix(1.0,0.72,step(WAIST_Y-0.22,r.y));
  } else if(z==3){
   c=socks.rgb; rough=0.9; spec=0.1; bump=0.10*sin(r.x*60.0);
@@ -101,7 +131,7 @@ void fragment(){
  } else if(z==6){
   c=vec3(0.7,0.73,0.76); rough=0.6;
  } else if(z==8){
-  c=vec3(0.6,0.58,0.55); rough=0.08; spec=0.6;
+  c=vec3(0.40,0.375,0.35)*mix(0.45,1.0,smoothstep(0.17,0.02,abs(r.y-EYE_Y))); rough=0.10; spec=0.5;
   float d=length(vec2(ax-EYE_X,r.y-EYE_Y));
   c=mix(c,vec3(0.05,0.025,0.012),smoothstep(0.075,0.06,d)*step(EYE_Z,r.z));
  }

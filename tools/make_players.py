@@ -96,7 +96,17 @@ for side in 'LR':
     if np.cross(across, d)@thumb < 0: across = -across
     for f in '2345':
         for k,deg in (('1',18),('2',30),('3',22)): spin[f'finger{f}-{k}.{side}'] = (across, deg)
+# expressão tranquila: pálpebras relaxadas e boca fechada
+X_ = np.array([1.,0,0])
+for side in 'LR':
+    spin['orbicularis03.'+side] = (X_, 6.2); spin['orbicularis04.'+side] = (X_, -4)
+spin['jaw'] = (X_, -3.2)
 rest = pose({}, spin)
+_eyes = np.array(sorted({i for t in eye_tris for i in t}))
+rest[_eyes] = V[_eyes]
+for i in range(len(rest)):   # cantos da boca um pouco para cima
+    x,yy,z = V[i]
+    if z > .9 and abs(yy-8.10) < .3: rest[i,1] += .035*np.exp(-((abs(x)-.27)/.10)**2-((yy-8.10)/.10)**2)
 dom = [names[k].split('.')[0] for k in w.argmax(1)]
 hy = tail['head'][1]; chin = head['head'][1]
 eyeY = (head['eye.L'][1]); zmid = head['head'][2]
@@ -110,7 +120,9 @@ def material(c, b):
     if b.startswith(('lowerleg','upperleg','pelvis','root','spine','clavicle','shoulder','breast')): return 1
     return 0
 waist, hem, sock = hip+0.95, knee+1.15, knee-0.5
-sleeve = elbow[1]+0.35
+# manga: medida ao longo do braço (0 ombro, 1 cotovelo), para a barra sair reta em volta dele
+arm0 = head['upperarm01.L']; armv = elbow-arm0; armn = np.linalg.norm(armv); armd = armv/armn; SLEEVE = .66
+along = lambda p: (np.abs(p[...,0])-arm0[0])*armd[0]/armn+(p[...,1]-arm0[1])*armd[1]/armn+(p[...,2]-arm0[2])*armd[2]/armn
 cen = V[tris].mean(1)
 dom = [names[k].split('.')[0] for k in w.argmax(1)]
 tm = np.array([material(cen[i], dom[t[0]]) if i < NBODY else 8 for i,t in enumerate(tris)])
@@ -133,10 +145,11 @@ for i in body:
     elif (i in sets[1] or i in sets[0]) and y[i] > collar(i)-.9 and y[i] < collar(i)+.5: infl[i], ITER[i] = .15*smoothstep(collar(i)+.08,collar(i)-.10,y[i]), 5
     elif i in sets[1]:
         if y[i] > waist: infl[i], ITER[i] = .15+.1*smoothstep(waist+1.2,waist,y[i]), 16
-        elif y[i] > hem-0.12: infl[i], ITER[i] = (.34-.16*smoothstep(hem,waist,y[i]))*smoothstep(hem-0.12,hem+0.02,y[i]), 34
+        elif y[i] > hem-0.12: infl[i], ITER[i] = (.34-.16*smoothstep(hem,waist,y[i]))*smoothstep(hem-0.12,hem+0.02,y[i]), 90 if V[i,2] < .2 else 40
         elif y[i] < sock: infl[i], ITER[i] = .04, 4
-    elif i in sets[7] and y[i] > sleeve-0.2: infl[i], ITER[i] = .17*smoothstep(sleeve-0.12,sleeve+0.03,y[i]), 8
-    elif i in sets[0] and (y[i] > eye[1]+0.6 or (V[i,2] < head['head'][2]-0.1 and y[i] > eye[1]-0.3)): infl[i], ITER[i] = .09, 2
+    elif i in sets[7] and along(V[i]) < SLEEVE+.05:
+        a_ = along(V[i]); infl[i], ITER[i] = (.16+.10*smoothstep(.25,SLEEVE,a_))*smoothstep(SLEEVE+.035,SLEEVE-.005,a_), int(8+16*smoothstep(.2,.5,a_))
+    elif i in sets[0] and (y[i] > eye[1]+0.6 or (V[i,2] < head['head'][2]-0.1 and y[i] > eye[1]-0.3)): infl[i], ITER[i] = .09*smoothstep(eye[1]+.30,eye[1]+.75,y[i]), 2 if y[i] > eye[1]+.45 else 0
 P = rest.copy()
 for it in range(int(ITER.max())):
     q = P.copy()
@@ -176,7 +189,7 @@ for m in range(9):
     surfaces.append((m, M(P[idx]), N[idx], V[idx][:,:2], np.c_[V[idx][:,2],np.zeros(len(idx))], W[idx], rm[tris[tm==m]]))
 
 # cabelo em camadas (shells): UV2.y = altura do fio
-hair = np.array([t for t,mm in zip(tris,tm) if mm==0 and all((V[i,1] > eyeY+0.56-0.08*abs(V[i,0])) or (V[i,2] < zmid-0.05 and V[i,1] > eyeY-0.33) for i in t)])
+hair = np.array([t for t,mm in zip(tris,tm) if mm==0 and all((V[i,1] > eyeY+0.66-0.10*abs(V[i,0])) or (V[i,2] < zmid-0.10 and V[i,1] > eyeY+0.22+.25*max(0,abs(V[i,0])-.5)) for i in t)])
 hi = np.unique(hair); rm = np.zeros(len(V),int); rm[hi] = np.arange(len(hi)); LAY = 12
 hp=[];hn=[];hu=[];h2=[];hw=[];ht=[]
 for l in range(1,LAY+1):
@@ -253,6 +266,6 @@ eye = head['eye.L']
 def c(n, v): return f"const float {n} = {v:.4f};\n"
 consts = (c('EYE_X',abs(eye[0]))+c('EYE_Y',eye[1])+c('EYE_Z',eye[2])+c('MOUTH_Y',(head['oris05'][1]+head['oris01'][1])/2)
   +c('NECK_Y',head['neck01'][1])+c('CHEST_Y',head['spine02'][1])+c('HIP_Y',hip)+c('KNEE_Y',knee)+c('ELBOW_X',abs(elbow[0]))
-  +c('WAIST_Y',waist)+c('HEM_Y',hem)+c('SOCK_Y',sock)+c('SLEEVE_Y',sleeve)+c('HEAD_Z',head['head'][2]))
+  +c('WAIST_Y',waist)+c('HEM_Y',hem)+c('SOCK_Y',sock)+c('SLEEVE',SLEEVE)+c('ARM_LEN',armn)+'const vec3 ARM_FROM = vec3(%.4f,%.4f,%.4f);\nconst vec3 ARM_DIR = vec3(%.4f,%.4f,%.4f);\n'%(*arm0,*armd)+c('HEAD_Z',head['head'][2]))
 open(H+'/../shaders/athlete_marks.gdshaderinc','w').write(consts)
 print(consts)

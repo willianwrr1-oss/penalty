@@ -9,6 +9,7 @@ var origin := Vector3.ZERO
 var ahead := Vector3.FORWARD      # da bola para a barreira
 var along := Vector3.RIGHT        # ao longo da barreira, para o meio do gol
 var jumping := false
+var side := 1.0                  # trave que ela fecha
 
 func _ready() -> void:
 	for r in rows: add_child(r)
@@ -18,7 +19,8 @@ func offset_of(i: int) -> float: return -0.42 + i * GAP
 
 func place(n: int, spot: Vector3) -> void:
 	count = n; visible = n > 0; jumping = false; origin = Vector3(spot.x, 0, spot.z)
-	var sg := signf(spot.x)
+	var sg := signf(spot.x) if absf(spot.x) > 0.5 else 1.0
+	side = sg
 	ahead = (Vector3(sg * 3.66, 0, 0) - origin).normalized()
 	along = ahead.cross(Vector3.UP).normalized()
 	if along.x * sg > 0.0: along = -along
@@ -48,8 +50,8 @@ func blocks(a: Vector3, b: Vector3) -> bool:
 	if count == 0: return false
 	var da := (a - origin).dot(ahead) - DIST; var db := (b - origin).dot(ahead) - DIST
 	if da > 0.0 or db < 0.0 or is_equal_approx(da, db): return false
-	var p := a.lerp(b, da / (da - db)); var side := (p - origin).dot(along)
+	var p := a.lerp(b, da / (da - db)); var lateral := (p - origin).dot(along)
 	for i in count:
 		var lift: float = maxf(rows[i % 2].lift(), 0.0) if jumping else 0.0
-		if absf(side - offset_of(i)) < 0.34 and p.y < 1.88 + lift and p.y > lift - 0.08: return true
+		if absf(lateral - offset_of(i)) < 0.34 and p.y < 1.88 + lift and p.y > lift - 0.08: return true
 	return false
