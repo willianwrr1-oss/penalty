@@ -15,6 +15,8 @@ const CupView := preload("res://scripts/cup_view.gd")
 const Trophy := preload("res://scripts/trophy.gd")
 const Challenges := preload("res://scripts/challenges.gd")
 const PitchMap := preload("res://scripts/pitch_map.gd")
+const GroupView := preload("res://scripts/group_view.gd")
+const SkillBar := preload("res://scripts/skill_bar.gd")
 const GoalPad := preload("res://scripts/goal_pad.gd")
 const PLACES := ["Canto esquerdo","Canto direito","Cantos alternados","De frente","De longe","Ponto marcado"]
 const CORNER := Vector3(18.0, 0.11, 17.4)   # canto da área, do lado de fora
@@ -88,6 +90,9 @@ var deeds := Challenges.new()
 var gear_tab := "ball"
 var pad: GoalPad
 var habits: Array = []    # últimas cobranças do jogador, que o goleiro memoriza
+var group_tab := -1       # -1 mostra os oito grupos
+var is_day := false       # horário e tempo em uso, já sorteados quando a opção é Aleatório
+var sky_now := 0
 var outed := false        # goleiro já reagiu ao costume nesta cobrança
 var demo := {}      # bola de demonstração da tela Rede do gol
 
@@ -232,14 +237,17 @@ func _back() -> void:
 		"net": show_settings()
 		"map": show_freekick()
 		"gear": show_challenges()
-		"champion", "cup_over", "results", "names": show_cup()
+		"champion", "cup_over", "results", "names", "groups", "skills": show_cup()
+		"new_cup":
+			if cup.d.tree.is_empty() and cup.d.groups.is_empty(): show_menu()
+			else: show_cup()
 		"intro", "settings", "update", "over", "training", "freekick", "teams", "ranking", "cup", "challenges": show_menu()
 		"menu": _ask("Sair do jogo?", "Sair", func(): get_tree().quit())
 		_:
 			# treino com cobranças suficientes pode ser encerrado valendo ranking
 			if _series() and me.size() >= Ranking.MIN_KICKS and state in ["aim", "result"]:
 				_ask("Encerrar a série?", "Ver pontuação", _end_training)
-			elif mode == "cup": _ask("Sair? A partida recomeça do zero.", "Sair", show_cup)
+			elif mode == "cup": _ask("Sair? Você continua depois, de onde parou.", "Sair", show_cup)
 			else: _ask("Sair da partida?", "Ir para o menu", show_menu)
 
 func _ask(question: String, yes: String, action: Callable) -> void:
@@ -270,7 +278,9 @@ func apply_settings() -> void:
 	for c in world.crowd: c.visible = boot.has("crowd")
 	world.sun.shadow_enabled = d.quality > 0
 	world.blades.visible = d.quality == 2
-	world.climate(d.day == 1, d.weather); sfx.raining(d.weather == 1)
+	if d.day < 2: is_day = d.day == 1
+	if d.weather < 3: sky_now = d.weather
+	world.climate(is_day, sky_now); sfx.raining(sky_now == 1)
 	DisplayServer.screen_set_orientation([DisplayServer.SCREEN_SENSOR,
 		DisplayServer.SCREEN_PORTRAIT, DisplayServer.SCREEN_LANDSCAPE][d.orientation])
 	_dress()
@@ -284,7 +294,7 @@ func _dress() -> void:
 	kicker.dress(shooter, Color(0.9,0.9,0.92) if shooter.v < 0.8 else Color(0.05,0.07,0.15), shooter, false, Color(0.55,0.33,0.22), 9 if cpu_turn else 10,
 		Color(0.95,0.95,0.97) if cpu_turn else Color(Challenges.BOOTS[_gear("boot")].color), 0 if cpu_turn else _gear("kit"))
 	var look: Dictionary = Challenges.BALLS[0 if cpu_turn else _gear("ball")]; var bm: ShaderMaterial = ball.material_override
-	var orange: bool = cfg.d.weather == 2 and look.name == "Clássica"   # na neve, a bola clássica é laranja
+	var orange: bool = sky_now == 2 and look.name == "Clássica"   # na neve, a bola clássica é laranja
 	bm.set_shader_parameter("ink", Color(look.ink)); bm.set_shader_parameter("base", Color("ff7a1a") if orange else Color(look.base)); bm.set_shader_parameter("style", look.get("style", 0))
 	bm.set_shader_parameter("metal", look.get("metal", 0.0)); bm.set_shader_parameter("glow", look.get("glow", 0.0))
 	if state == "teams":
@@ -519,7 +529,7 @@ func show_settings() -> void:
 	_switch(g, "target", "Morte súbita", "sudden")
 	g = Kit.group(one, "Estádio")
 	Kit.row(g, "net", "net", "Rede do gol", show_net).add_child(Kit.icon("chev", 44, Color("6f82ad")))
-	_choice(g, "sun", "Horário", "day", ["Noite","Dia"], [0,1]); _choice(g, "rain", "Tempo", "weather", ["Limpo","Chuva","Neve"], [0,1,2])
+	_choice(g, "sun", "Horário", "day", ["Noite","Dia","Aleatório"], [0,1,2]); _choice(g, "rain", "Tempo", "weather", ["Limpo","Chuva","Neve","Aleatório"], [0,1,2,3])
 	_switch(g, "wind", "Vento", "wind")
 	g = Kit.group(two, "Controle")
 	_choice(g, "hand", "Jeito de chutar", "control", ["Mira com seta","Deslize"], [0,1])
@@ -703,42 +713,129 @@ func _distance() -> float: return Vector2(spot.x, spot.z).length()
 
 # ---------- campeonato ----------
 func show_cup() -> void:
+	if cup.d.tree.is_empty() and cup.d.groups.is_empty(): show_new_cup(); return
 	mode = "shootout"; _clear(); cpu_turn = false; reset_kick(); mode = "cup"
 	var v := _screen("cup", "Campeonato")
 	var body: BoxContainer = HBoxContainer.new() if wide else VBoxContainer.new()
 	body.add_theme_constant_override("separation", 40); body.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(body)
-	var mine: Color = COLORS[cfg.d.home_color][1]
-	if cup.d.tree.is_empty():
-		var intro := Kit.stack(30); intro.alignment = BoxContainer.ALIGNMENT_CENTER; intro.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.add_child(intro)
-		var ic := Kit.icon("cup", 260, YELLOW); ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; intro.add_child(ic)
-		for o in [["16 times, uma taça", 92, Color.WHITE, "title"], ["Vença as oitavas, as quartas, a semifinal e a final. A cada fase, o goleiro defende mais e o rival erra menos.", 46, Kit.MUTED, "body"]]:
-			var l := Kit.text(o[0], o[1], o[2], o[3]); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; intro.add_child(l)
-		v.add_child(_button("Sortear a chave", func(): cup.new_cup(); show_cup(), true)); return
-	var view := CupView.new(cup, mine, cfg.d.home); view.size_flags_stretch_ratio = 1.5; body.add_child(view)
-	var side := Kit.stack(24); side.alignment = BoxContainer.ALIGNMENT_END; body.add_child(side)
+	var mine: Color = COLORS[cfg.d.home_color][1]; var grouped: bool = cup.d.stage == "groups"
+	var view: Control = GroupView.new(cup, cup.my_group(), true, cfg.d.home, mine) if grouped else CupView.new(cup, mine, cfg.d.home)
+	view.size_flags_vertical = Control.SIZE_EXPAND_FILL; view.size_flags_stretch_ratio = 1.5; body.add_child(view)
+	var side := Kit.stack(20); side.alignment = BoxContainer.ALIGNMENT_END; body.add_child(side)
 	if wide: side.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	var title := ""; var lines: Array = []
 	if cup.d.active:
-		title = cup.round_name()
-		lines = ["%s x %s" % [cfg.d.home, cup.rival_name()], "Goleiro: %s" % Cup.LEVEL_NAMES[cup.d.round]]
+		title = "Rodada %d de %d" % [cup.d.gday + 1, Cup.DAYS] if grouped else cup.round_name()
+		lines = ["%s x %s" % [cfg.d.home, cup.rival_name()], "Goleiro: %s. Força do rival: %d, sua: %d" % [cup.level_name(), roundi(cup.total(cup.rival())), roundi(cup.total(0))]]
 	elif cup.champion() == 0: title = "Você é o campeão!"; lines = ["A taça é do %s" % cfg.d.home]
 	else: title = "Fim da linha"; lines = ["Você caiu: %s" % str(cup.d.last).to_lower(), "Campeão: %s" % cup.name_of(cup.champion())]
 	lines.append("Suas taças: %d" % cup.d.titles)
-	side.add_child(Kit.text(title, 78, YELLOW, "title"))
+	side.add_child(Kit.text(title, 74, YELLOW, "title"))
 	for l in lines:
-		var tx := Kit.text(l, 44, Color("dde5f5")); tx.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; side.add_child(tx)
-	side.add_child(Kit.gap(8))
-	var more := HBoxContainer.new(); more.add_theme_constant_override("separation", 24)
-	for o in [["Resultados", show_results], ["Nomes dos times", show_names]]:
-		var mb := _button(o[0], o[1]); mb.custom_minimum_size.y = 120; mb.add_theme_font_size_override("font_size", 42); mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; more.add_child(mb)
-	side.add_child(more)
-	if cup.d.active:
-		side.add_child(_button("Jogar", start.bind("cup"), true))
-		side.add_child(_button("Novo sorteio", func(): _ask("Abandonar este campeonato?", "Sortear outro", func(): cup.new_cup(); show_cup())))
-	else: side.add_child(_button("Novo campeonato", func(): cup.new_cup(); show_cup(), true))
+		var tx := Kit.text(l, 42, Color("dde5f5")); tx.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; side.add_child(tx)
+	var more := GridContainer.new(); more.columns = 2; side.add_child(more)
+	for k in ["h_separation", "v_separation"]: more.add_theme_constant_override(k, 20)
+	var options: Array = [["Resultados", show_results]] if not grouped else []
+	if cup.d.format == "groups": options.append(["Todos os grupos", func(): group_tab = -1; show_groups()])
+	options.append(["Habilidades (%d)" % cup.d.points if cup.d.points > 0 else "Habilidades", show_skills]); options.append(["Nomes dos times", show_names])
+	if cup.d.active: options.append(["Novo campeonato", func(): _ask("Abandonar este campeonato?", "Começar outro", show_new_cup)])
+	for o in options:
+		var mb := _button(o[0], o[1]); mb.custom_minimum_size.y = 108; mb.add_theme_font_size_override("font_size", 38); mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; more.add_child(mb)
+		if o[0].begins_with("Habilidades ("): mb.add_theme_color_override("font_color", YELLOW)
+	var live: Dictionary = cup.d.live
+	if cup.d.active: side.add_child(_button("Jogar" if live.is_empty() else "Continuar partida (%d x %d)" % [live.me.count(true), live.cpu.count(true)], start.bind("cup"), true))
+	else: side.add_child(_button("Novo campeonato", show_new_cup, true))
+
+## escolha do formato
+func show_new_cup() -> void:
+	var v := _screen("new_cup", "Novo campeonato"); mode = "cup"
+	var body: BoxContainer = HBoxContainer.new() if wide else VBoxContainer.new()
+	body.add_theme_constant_override("separation", 40); body.size_flags_vertical = Control.SIZE_EXPAND_FILL; v.add_child(body)
+	for o in [["cup", "Mata-mata", "16 times, direto das oitavas à final. São 4 vitórias até a taça.", "Sortear a chave", func(): cup.new_cup(); show_cup()],
+		["shirt", "Grupos e mata-mata", "64 times em 8 grupos de 8. São 7 rodadas, e os 2 primeiros de cada grupo vão para as oitavas.", "Sortear os grupos", func(): cup.new_groups(); show_cup()]]:
+		var p := PanelContainer.new(); p.add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 60, 54, 46)); p.size_flags_horizontal = Control.SIZE_EXPAND_FILL; p.size_flags_vertical = Control.SIZE_EXPAND_FILL; body.add_child(p)
+		var c := Kit.stack(22); c.alignment = BoxContainer.ALIGNMENT_CENTER; p.add_child(c)
+		var ic := Kit.icon(o[0], 150, YELLOW); ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER; c.add_child(ic)
+		for q in [[o[1], 80, Color.WHITE, "title"], [o[2], 42, Color("ced7ea"), "body"]]:
+			var l := Kit.text(q[0], q[1], q[2], q[3]); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; c.add_child(l)
+		c.add_child(Kit.gap(10)); c.add_child(_button(o[3], o[4], true))
+
+## classificação de todos os grupos, ou de um deles com os jogos de cada rodada
+func show_groups() -> void:
+	var v := _screen("groups", "Fase de grupos"); var mine: Color = COLORS[cfg.d.home_color][1]
+	var tabs := HBoxContainer.new(); tabs.add_theme_constant_override("separation", 10); v.add_child(tabs)
+	for i in range(-1, 8):
+		var b := _button("Todos" if i < 0 else Cup.LETTERS[i], func(): group_tab = i; show_groups(), group_tab == i); b.name = "g%d" % (i + 1)
+		b.custom_minimum_size = Vector2(150 if i < 0 else 60, 104); b.add_theme_font_size_override("font_size", 40); b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; tabs.add_child(b)
+		for st in ["normal", "hover", "pressed", "hover_pressed"]: b.get_theme_stylebox(st).content_margin_left = 4; b.get_theme_stylebox(st).content_margin_right = 4
+	var info := Kit.text("Rodada %d de %d concluída. Os 2 primeiros se classificam." % [cup.d.gday, Cup.DAYS] if cup.d.gday > 0 else "A primeira rodada ainda não começou. Os 2 primeiros se classificam.", 38, Kit.MUTED)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(info)
+	var b := _scroll(v)
+	if group_tab < 0:
+		var grid := GridContainer.new(); grid.columns = 4 if wide else 2; grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL; b.add_child(grid)
+		for k in ["h_separation", "v_separation"]: grid.add_theme_constant_override(k, 24)
+		for g in 8: grid.add_child(GroupView.new(cup, g, false, cfg.d.home, mine))
+		return
+	var one := Kit.stack(40); b.add_child(one); one.add_child(GroupView.new(cup, group_tab, true, cfg.d.home, mine))
+	var two := one
+	if wide: two = Kit.stack(40); b.add_child(two)
+	for day in range(mini(cup.d.gday, Cup.DAYS - 1), -1, -1): # da mais recente para a primeira
+		var gr := Kit.group(two, "Rodada %d%s" % [day + 1, "" if day < cup.d.gday else " (próxima)"]); var f := Cup.fixtures(day)
+		for m in 4: _game_row(gr, cup.d.groups[group_tab][f[m][0]], cup.d.groups[group_tab][f[m][1]], cup.d.gres[group_tab][day][m])
+	_drag_through(b)
+
+func _game_row(g: VBoxContainer, x: int, y: int, score: Array) -> void:
+	var h := Kit.row(g, "g", "", "", func(): pass); h.get_parent().custom_minimum_size.y = 118
+	var old := h.get_child(0); h.remove_child(old); old.queue_free(); h.add_theme_constant_override("separation", 16)
+	var done := not score.is_empty(); var pair := [x, y]
+	for i in 2:
+		var id: int = pair[i]; var lost: bool = done and int(score[i]) < int(score[1 - i])
+		var l := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, Color(YELLOW if id == 0 else Color.WHITE, 0.5 if lost else 1.0), "bold")
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.custom_minimum_size.x = 10; l.clip_text = true
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if i == 0 else HORIZONTAL_ALIGNMENT_LEFT; h.add_child(l)
+		if i == 0:
+			var sc := Kit.text("%d x %d" % [int(score[0]), int(score[1])] if done else "x", 50, YELLOW if done else Kit.MUTED, "title"); sc.custom_minimum_size.x = 130; sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h.add_child(sc)
+
+## habilidades do meu time e a evolução dos rivais
+func show_skills() -> void:
+	var v := _screen("skills", "Habilidades"); var b := _scroll(v)
+	var one := Kit.stack(30); b.add_child(one); var two := one
+	if wide: two = Kit.stack(30); b.add_child(two)
+	var left: int = cup.d.points
+	var head := Kit.text("Você tem %d %s para distribuir." % [left, "ponto" if left == 1 else "pontos"] if left > 0 else "Cada vitória no campeonato vale 1 ponto. A taça vale mais 3.", 44, YELLOW if left > 0 else Kit.MUTED, "bold")
+	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(head)
+	var mine := cup.skills(0); var g := Kit.group(one, "%s, %d vitórias e %d taças" % [cfg.d.home, cup.wins(0), cup.cups(0)])
+	for k in 3:
+		var h := Kit.row(g, "s%d" % k, ["target", "bolt", "glove"][k], "", func(): pass); h.get_parent().custom_minimum_size.y = 190
+		var old := h.get_child(1); h.remove_child(old); old.queue_free()
+		var col := Kit.stack(8); col.alignment = BoxContainer.ALIGNMENT_CENTER; h.add_child(col)
+		var line := HBoxContainer.new(); line.mouse_filter = Control.MOUSE_FILTER_IGNORE; col.add_child(line)
+		var nm := Kit.text(Cup.SKILLS[k], 46, Color.WHITE, "bold"); nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL; line.add_child(nm); line.add_child(Kit.text(str(int(mine[k])), 50, YELLOW, "head"))
+		col.add_child(SkillBar.new(mine[k], 0.0)); col.add_child(Kit.text(["A bola desvia menos da mira", "A bola chega mais rápido ao gol", "Defende mais chutes do rival"][k], 34, Kit.MUTED))
+		var plus := _button("+", func(): if cup.upgrade(k): show_skills(), left > 0 and mine[k] < Cup.MAX_SKILL); plus.name = "plus%d" % k; plus.disabled = left < 1 or mine[k] >= Cup.MAX_SKILL
+		plus.custom_minimum_size = Vector2(110, 110); plus.size_flags_vertical = Control.SIZE_SHRINK_CENTER; plus.add_theme_font_size_override("font_size", 64); h.add_child(plus)
+		plus.add_theme_stylebox_override("disabled", Kit.box(Color("0f1b38"), 42)); plus.add_theme_color_override("font_disabled_color", Color("5470ad"))
+		for st in ["normal", "hover", "pressed", "hover_pressed"]: plus.get_theme_stylebox(st).content_margin_left = 4; plus.get_theme_stylebox(st).content_margin_right = 4
+	var note := Kit.text("As habilidades valem só no campeonato, para o Top 10 continuar justo.", 34, Kit.MUTED); note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(note)
+	var ids: Array = range(0, 64); ids.sort_custom(func(x, y): return cup.total(x) > cup.total(y))
+	g = Kit.group(two, "Times do mais forte ao mais fraco"); var place := 0
+	for id in ids:
+		place += 1
+		var h := Kit.row(g, "t%d" % id, "", "", func(): pass); h.get_parent().custom_minimum_size.y = 128; h.add_theme_constant_override("separation", 20)
+		var old := h.get_child(0); h.remove_child(old); old.queue_free()
+		var num := Kit.text(str(place), 38, Kit.MUTED, "head"); num.custom_minimum_size.x = 48; h.add_child(num)
+		var chip := ColorRect.new(); chip.color = COLORS[cfg.d.home_color][1] if id == 0 else Color(Cup.COLORS[id]); chip.custom_minimum_size = Vector2(12, 62); chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER; chip.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(chip)
+		var col := Kit.stack(6); col.alignment = BoxContainer.ALIGNMENT_CENTER; h.add_child(col)
+		var nm := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, YELLOW if id == 0 else Color.WHITE, "bold"); nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; col.add_child(nm)
+		col.add_child(SkillBar.new(cup.total(id), cup.total(id) - cup.growth(id) if id > 0 else 0.0, 16.0))
+		var won: int = cup.wins(id); var tz: int = cup.cups(id)
+		var st := Kit.text("%d V%s" % [won, "" if tz == 0 else ", %d T" % tz], 34, Kit.MUTED); st.custom_minimum_size.x = 130; st.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(st)
+		var tt := Kit.text("%.1f" % cup.total(id), 44, Color.WHITE, "head"); tt.custom_minimum_size.x = 80; tt.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(tt)
+	_drag_through(b)
 
 ## placar de todos os jogos, fase por fase, da mais recente para a primeira
 func show_results() -> void:
+	if cup.d.tree.is_empty(): show_groups(); return
 	var v := _screen("results", "Resultados"); var b := _scroll(v); var cols: Array = [Kit.stack(44)]; b.add_child(cols[0])
 	if wide: cols.append(Kit.stack(44)); b.add_child(cols[1])
 	var shown := 0
@@ -749,17 +846,7 @@ func show_results() -> void:
 			if a >= 0 and c >= 0: games.append([a, c, cup.d.scores[r][m]])
 		if games.is_empty(): continue
 		var g := Kit.group(cols[shown % cols.size()], Cup.ROUNDS[r]); shown += 1
-		for q in games:
-			var h := Kit.row(g, "g", "", "", func(): pass); h.get_parent().custom_minimum_size.y = 118
-			var old := h.get_child(0); h.remove_child(old); old.queue_free(); h.add_theme_constant_override("separation", 16)
-			var done: bool = not q[2].is_empty()
-			for i in 2:
-				var id: int = q[i]; var lost: bool = done and int(q[2][i]) < int(q[2][1 - i])
-				var l := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, Color(YELLOW if id == 0 else Color.WHITE, 0.5 if lost else 1.0), "bold")
-				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.size_flags_stretch_ratio = 1.0; l.custom_minimum_size.x = 10; l.clip_text = true
-				l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if i == 0 else HORIZONTAL_ALIGNMENT_LEFT; h.add_child(l)
-				if i == 0:
-					var sc := Kit.text("%d x %d" % [int(q[2][0]), int(q[2][1])] if done else "x", 50, YELLOW if done else Kit.MUTED, "title"); sc.custom_minimum_size.x = 130; sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h.add_child(sc)
+		for q in games: _game_row(g, q[0], q[1], q[2])
 	_drag_through(b)
 
 ## troca o nome dos times do campeonato
@@ -769,8 +856,8 @@ func show_names() -> void:
 	var b := _scroll(v); var cols: Array = [Kit.stack(0)]; b.add_child(cols[0])
 	if wide: cols.append(Kit.stack(0)); b.add_child(cols[1])
 	var groups := cols.map(func(c): return Kit.group(c))
-	for id in range(1, 16):
-		var g: VBoxContainer = groups[(id - 1) * groups.size() / 15]
+	for id in range(1, 64):
+		var g: VBoxContainer = groups[(id - 1) * groups.size() / 63]
 		var h := Kit.row(g, "team%d" % id, "edit", cup.name_of(id), func(): _name_sheet("Nome do time", cup.name_of(id), func(n: String): cup.set_name(id, n); show_names()))
 		h.get_parent().custom_minimum_size.y = 132
 		var chip := ColorRect.new(); chip.color = Color(Cup.COLORS[id]); chip.custom_minimum_size = Vector2(14, 60); chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER; chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -778,19 +865,29 @@ func show_names() -> void:
 	_drag_through(b)
 	v.add_child(_button("Voltar aos nomes originais", func(): _ask("Restaurar todos os nomes?", "Restaurar", func(): cup.d.names = {}; cup.save_file(); show_names())))
 
-func _cup_result(won: bool) -> void:
-	var a := me.count(true); var b := cpu.count(true); var detail := "%s %d x %d %s" % [cfg.d.home, a, b, _their_name()]
-	var r: int = cup.d.round; var round_name := cup.round_name()
-	var extra := deeds.on_match(won, not me.has(false))
+func _cup_result(w: int) -> void:
+	var won := w == 1; var a := me.count(true); var b := cpu.count(true); var detail := "%s %d x %d %s" % [cfg.d.home, a, b, _their_name()]
+	var r: int = cup.d.round; var round_name := cup.round_name(); var grouped: bool = cup.d.stage == "groups"
+	deeds.on_match(won, not me.has(false))
 	if me.has(false): cup.d.clean = false
-	if won: extra += deeds.on_cup(r, cup.d.clean)
-	if cup.finish_match(won, a, b): show_champion(detail); return
+	var title := "Classificado!" if won else "Eliminado"; var note := ""; var had: int = cup.d.points
+	if grouped:
+		cup.finish_group(a, b); title = {1: "Vitória!", 2: "Empate", -1: "Derrota"}[w]
+		if cup.d.stage == "groups": note = "Você está em %dº no Grupo %s" % [cup.table(cup.my_group()).map(func(t): return t.id).find(0) + 1, Cup.LETTERS[cup.my_group()]]
+		elif cup.d.active: note = "Classificado para as oitavas!\nPróximo rival: %s" % cup.rival_name(); won = true
+		else: note = "Fim da fase de grupos: você não ficou entre os dois primeiros"
+	else:
+		if won: deeds.on_cup(r, cup.d.clean)
+		if cup.finish_match(won, a, b): show_champion(detail); return
+		if won: note = "Próxima fase: %s\ncontra %s" % [cup.round_name().to_lower(), cup.rival_name()]
 	_clear(); state = "cup_over"; target_ring.visible = false
 	var v := _panel(860)
-	v.add_child(_label("Classificado!" if won else "Eliminado", 104, YELLOW if won else Color.WHITE)); v.add_child(_label(round_name, 42, Kit.MUTED)); v.add_child(_label(detail, 48))
-	if won: v.add_child(_label("Próxima fase: %s\ncontra %s" % [cup.round_name().to_lower(), cup.rival_name()], 42, Color("dde5f5")))
+	v.add_child(_label(title, 104, YELLOW if w == 1 else Color.WHITE)); v.add_child(_label(round_name, 42, Kit.MUTED)); v.add_child(_label(detail, 48))
+	if note != "":
+		var l := _label(note, 42, Color("dde5f5")); l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(l)
+	if cup.d.points > had: v.add_child(_label("+%d ponto de habilidade" % (cup.d.points - had), 42, Color("2ecc8f")))
 	_unlocked(v)
-	v.add_child(_button("Ver a chave", show_cup, true))
+	v.add_child(_button("Ver a chave" if cup.d.stage == "ko" else "Ver a classificação", show_cup, true))
 
 ## entrega da taça
 func show_champion(detail: String) -> void:
@@ -807,7 +904,7 @@ func show_champion(detail: String) -> void:
 	if _is_wide(): # textos à esquerda, jogador à direita
 		top.offset_top = full.y * 0.30; top.offset_left = 60; top.offset_right = -full.x * 0.5; v.offset_left = 120; v.offset_right = -full.x * 0.5 - 60
 	v.offset_top = -50; v.offset_bottom = -50; v.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_unlocked(v); v.add_child(_button("Ver a chave", show_cup, true))
+	v.add_child(_label("+4 pontos de habilidade", 42, Color("2ecc8f"))); _unlocked(v); v.add_child(_button("Ver a chave", show_cup, true))
 
 func _hold_trophy() -> void:
 	trophy.global_position = kicker.hands() + Vector3(0, -0.10, 0.02); trophy.rotation = Vector3(0, kicker.rotation.y, 0)
@@ -935,9 +1032,20 @@ func _on_update_status(text: String, has_update: bool) -> void:
 
 # ---------- partida ----------
 func start(m: String) -> void:
-	habits = []; sfx.mood(0.3)
+	habits = []; sfx.mood(0.3); _draw_climate()
 	mode = m; deeds.fresh = []; hits = 0; points = 0; streak = 0; me.clear(); cpu.clear(); cpu_turn = false
+	if m == "cup" and not cup.d.live.is_empty(): # volta à partida interrompida, na mesma cobrança
+		me.assign(cup.d.live.me); cpu.assign(cup.d.live.cpu); cpu_turn = me.size() > cpu.size()
+		var w := winner()
+		if w != 0: _clear(); _cup_result(w); return
 	_clear(); _hud(); reset_kick(); sfx.play("whistle")
+
+## horário e tempo aleatórios: um sorteio por partida
+func _draw_climate() -> void:
+	if cfg.d.day < 2 and cfg.d.weather < 3: return
+	if cfg.d.day == 2: is_day = randf() < 0.5
+	if cfg.d.weather == 3: sky_now = [0, 0, 1, 2][randi() % 4]
+	apply_settings()
 
 func _hud() -> void:
 	var full := get_viewport().get_visible_rect().size
@@ -1017,10 +1125,11 @@ func _cpu_kick() -> void:
 		get_tree().create_timer(0.5).timeout.connect(_cpu_kick); return
 	var x := randf_range(1.2, 3.4) * (1 if randf() < 0.5 else -1); var y := randf_range(0.2, 2.1); var miss := 0.08
 	if mode == "cup": # a cada fase o rival erra menos e procura mais os cantos
-		var l: float = cup.d.round / 3.0; miss = lerpf(0.22, 0.08, l)
+		var l := clampf(float(cup.skills(cup.rival())[0]) / 13.0 + 0.08 * cup.stage_bonus(), 0.0, 1.35); miss = maxf(lerpf(0.24, 0.08, l), 0.03)
 		x = signf(x) * randf_range(lerpf(0.6, 1.6, l), 3.2); y = randf_range(0.2, lerpf(1.5, 2.0, l))
 	if randf() < miss: x = signf(x) * randf_range(3.75, 4.4)
-	kick(Vector3(x, y, 0), randf_range(0.55, 0.85), randf_range(-0.35, 0.35), false)
+	var force := float(cup.skills(cup.rival())[1]) * 0.006 if mode == "cup" else 0.0
+	kick(Vector3(x, y, 0), randf_range(0.55, 0.80 + force) + force, randf_range(-0.35, 0.35), false)
 
 func _flight(target: Vector3, power: float, chip: bool) -> Dictionary:
 	if mode == "freekick":
@@ -1031,6 +1140,7 @@ func _flight(target: Vector3, power: float, chip: bool) -> Dictionary:
 		return {"target": target, "dur": time, "arc": 0.5 * 9.8 * time * time / 4.0 + up * 2.0}
 	if power > 0.9: target.y += (power - 0.9) * 12.0
 	var dur := 1.25 if chip else lerpf(0.95, 0.42, power)
+	if mode == "cup" and not chip and not cpu_turn: dur *= 1.0 - float(cup.skills(0)[1]) * 0.004   # potência do time
 	return {"target": target, "dur": dur, "arc": 1.6 if chip else 0.5 * 9.8 * dur * dur / 4.0}
 
 # ---------- mira com seta ----------
@@ -1050,6 +1160,9 @@ func _on_resize() -> void:
 			"cup": show_cup()
 			"results": show_results()
 			"names": show_names()
+			"groups": show_groups()
+			"skills": show_skills()
+			"new_cup": show_new_cup()
 			"challenges": show_challenges()
 			"gear": show_gear()
 		return
@@ -1143,8 +1256,8 @@ func _draw_guide(target: Vector3, power: float, curve: float, chip: bool, warn :
 		return q
 	var last := 0.95 if cfg.d.aim_help else 0.45
 	var col := YELLOW.lerp(Color("ff3b1f"), clampf((power - 0.65) / 0.35, 0.0, 1.0))
-	if cfg.d.weather == 2: col = Color("1238e0")   # amarelo some no branco da neve
-	if mode == "freekick": col = Color("ff3b2f") if warn else (Color("1238e0") if cfg.d.weather == 2 else YELLOW)   # vermelha: vai parar na barreira
+	if sky_now == 2: col = Color("1238e0")   # amarelo some no branco da neve
+	if mode == "freekick": col = Color("ff3b2f") if warn else (Color("1238e0") if sky_now == 2 else YELLOW)   # vermelha: vai parar na barreira
 	guide_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	var n := 40
 	for i in n:
@@ -1179,6 +1292,7 @@ func kick(target: Vector3, power: float, curve: float, chip: bool) -> void:
 	var f := _flight(target, power, chip)
 	target = f.target
 	var err := 0.05 + maxf(power - 0.6, 0.0) * 0.55
+	if mode == "cup" and not cpu_turn: err *= 1.0 - float(cup.skills(0)[0]) * 0.035   # pontaria do time
 	if mode == "freekick": err = 0.03 + maxf(power - 0.7, 0.0) * 0.25   # de longe a mira já é difícil: a bola vai onde foi apontada
 	target.x += randf_range(-err, err); target.y = maxf(target.y + randf_range(-err, err)*0.6, 0.11)
 	var dur: float = f.dur
@@ -1194,7 +1308,7 @@ func kick(target: Vector3, power: float, curve: float, chip: bool) -> void:
 
 func _keeper_plan(target: Vector3, dur: float, chip: bool) -> Dictionary:
 	# no campeonato, o chute do rival fica mais difícil de defender a cada fase
-	var lvl: float = (1.0 - cup.d.round * 0.12 if mode == "cup" else 1.0) if cpu_turn else _level()
+	var lvl: float = (1.0 - cup.stage_bonus() * 0.12 + float(cup.skills(0)[2]) * 0.07 if mode == "cup" else 1.0) if cpu_turn else _level()
 	var read: bool = randf() < _by([0.3, 0.5, 0.72, 0.84], lvl)
 	if chip: read = randf() < (_by([0.15, 0.28, 0.42, 0.5], lvl) if mode == "cup" and not cpu_turn else 0.25)
 	var g := Vector2(target.x, target.y)
@@ -1203,6 +1317,8 @@ func _keeper_plan(target: Vector3, dur: float, chip: bool) -> Dictionary:
 	var side := signf(g.x) if absf(g.x) > 0.7 else 0.0
 	var plan := {"goal": Vector2(clampf(g.x, -3.0, 3.0), clampf(g.y, 0.1, 2.2)), "side": side,
 		"delay": _by([0.2, 0.12, 0.04, 0.02], lvl), "reach": _by([0.34, 0.42, 0.5, 0.55], lvl), "time": clampf(dur, 0.42, 0.7)}
+	if mode == "cup" and not cpu_turn: # chute potente: o goleiro sai atrasado e alcança menos
+		var pw := float(cup.skills(0)[1]); plan.delay += pw * 0.0008; plan.reach -= pw * 0.0010
 	return _use_habit(plan, target, dur, chip, lvl)
 
 ## O goleiro guarda as últimas 8 cobranças. Quanto mais o jogador repete o canto, mais ele aposta nesse canto
@@ -1345,6 +1461,7 @@ func _finish(result: String, goal: bool) -> void:
 	if goal: sfx.play("goal", -9.0 if cpu_turn else 0.0); sfx.mood(0.8 if cpu_turn else 2.0)
 	elif cpu_turn: sfx.play("cheer"); sfx.play("clap"); sfx.mood(1.0)
 	else: sfx.play("ooh", 0.0 if result in ["NA TRAVE!", "DEFENDEU!"] else -4.0); sfx.mood(0.3)
+	if mode == "cup" and cup.d.active: cup.d.live = {"me": me.duplicate(), "cpu": cpu.duplicate()}; cup.save_file()   # cada cobrança fica salva
 	if cfg.d.vibration: Input.vibrate_handheld(220 if goal else 80)
 	_score()
 
@@ -1356,7 +1473,7 @@ func winner() -> int:
 		if b > a + (n - me.size()): return -1
 		if me.size() == n and cpu.size() == n:
 			if a != b: return signi(a - b)
-			return 2 if not cfg.d.sudden and mode != "cup" else 0
+			return 2 if (cup.d.stage == "groups" if mode == "cup" else not cfg.d.sudden) else 0   # no grupo pode empatar
 		return 0
 	if me.size() == cpu.size() and a != b: return signi(a - b)
 	return 0
@@ -1438,7 +1555,7 @@ func _next() -> void:
 	if not _series():
 		var w := winner()
 		if w != 0:
-			if mode == "cup": _cup_result(w == 1); return
+			if mode == "cup": _cup_result(w); return
 			deeds.on_match(w == 1, not me.has(false))
 			_show_result({1:"Vitória!", -1:"Derrota", 2:"Empate"}[w], "%s %d x %d %s" % [cfg.d.home, me.count(true), cpu.count(true), cfg.d.away], w == 1)
 			return
@@ -1608,14 +1725,13 @@ func _selftest() -> void:
 	print("REDE OK, maior empurrão %.2f m" % reach)
 	print("TREINO ", me, " no alvo ", hits, " estado ", state)
 	assert(state == "over" and cpu.is_empty())
-	_test_ranking()
-	_test_foul()
-	_test_places()
-	_test_cup()
-	_test_deeds()
-	_test_learning()
-	_test_outside()
-	_test_guide()
+	# PART roda só uma parte dos testes, para dividir em dois processos
+	var only := OS.get_environment("PART")
+	for q in [["1", _test_ranking], ["1", _test_foul], ["1", _test_places], ["1", _test_cup], ["2", _test_groups], ["3", _test_deeds], ["3", _test_learning], ["3", _test_outside], ["3", _test_guide]]:
+		if only != "" and q[0] != only: continue
+		var began := Time.get_ticks_msec(); q[1].call(); await get_tree().process_frame; await get_tree().process_frame   # libera as telas da memória
+		print("tempo %s %d s" % [q[1].get_method(), (Time.get_ticks_msec() - began) / 1000])
+	if only in ["1", "2", "3"]: get_tree().quit(); return
 	cup.new_cup(); cup.set_name(3, "Minha Cidade FC"); var other := Cup.new(); other.load_file()
 	if other.name_of(3) != "Minha Cidade FC" or other.tag_of(3) != "MCF": push_error("BOLA/NOMES %s" % other.tag_of(3))
 	cup.finish_match(true, 4, 2); if cup.d.scores[0].has([]): push_error("BOLA/COPA placar faltando")
@@ -1678,28 +1794,29 @@ func _test_cup() -> void:
 	for i in 200:
 		cup.new_cup(); var last := 0; var titles: int = cup.d.titles; var stop := randi() % 5
 		for r in 4:
-			fail.call(cup.rival() > 0 and (r == 0 or cup.rival() > last - 5), "rival %d fase %d" % [cup.rival(), r]); last = cup.rival()
+			fail.call(cup.rival() > 0 and cup.level() > 0.05 and (r == 0 or cup.rival() > last - 5), "rival %d fase %d" % [cup.rival(), r]); last = cup.rival()
 			var again := Cup.new(); again.load_file(); fail.call(again.d.tree == cup.d.tree and again.d.slot == cup.d.slot and again.d.round == cup.d.round and again.d.active == cup.d.active, "gravação")
 			if r == stop: cup.finish_match(false, 2, 4); break
 			fail.call(cup.finish_match(true, 4, 2) == (r == 3), "campeão fora da final")
 		fail.call(cup.champion() >= 0 and not cup.d.active and not cup.d.tree[3].has(-1), "chave incompleta")
 		fail.call((cup.champion() == 0) == (stop == 4) and cup.d.titles == titles + (1 if stop == 4 else 0), "taças")
 	# partidas de verdade em cada fase: aproveitamento meu e do rival
-	var rates: Array = []
+	var rates: Array = []; cup.d.grow = {}; cup.d.wins = {}; cup.d.points = 0
 	for r in 4:
-		cup.new_cup()
+		cup.d.grow = {}; cup.new_cup()
 		for q in r: cup.finish_match(true, 4, 2)
 		mode = "cup"; var mine := 0; var his := 0; var top := 0
 		for i in 80:
-			start("cup"); kick(Vector3([-1,1].pick_random() * 2.9, 1.2, 0), 0.6, 0.0, false); var g := 0
+			cup.d.live = {}; start("cup"); kick(Vector3([-1,1].pick_random() * 2.9, 1.2, 0), 0.6, 0.0, false); var g := 0
 			while not shot.done and g < 900: _process(1.0/60.0); g += 1
 			if me[0]: mine += 1
-			start("cup"); kick(Vector3([-1,1].pick_random() * 3.15, 1.95, 0), 0.7, 0.0, false); g = 0
+			cup.d.live = {}; start("cup"); kick(Vector3([-1,1].pick_random() * 3.15, 1.95, 0), 0.7, 0.0, false); g = 0
 			while not shot.done and g < 900: _process(1.0/60.0); g += 1
 			if me[0]: top += 1
-			start("cup"); cpu_turn = true; state = "aim"; reset_kick(); state = "wait"; _cpu_kick(); g = 0
+			cup.d.live = {}; start("cup"); cpu_turn = true; state = "aim"; reset_kick(); state = "wait"; _cpu_kick(); g = 0
 			while not shot.done and g < 900: _process(1.0/60.0); g += 1
 			if cpu[0]: his += 1
+			cup.d.live = {}
 		rates.append([roundi(mine / 0.8), roundi(top / 0.8), roundi(his / 0.8)])
 	print("COPA gols por fase (canto, ângulo, rival) %% %s" % [rates])
 	cup.new_cup(); var games := 0
@@ -1713,6 +1830,91 @@ func _test_cup() -> void:
 	_back(); fail.call(state == "cup" and not trophy.visible, "voltar da cerimônia")
 	cup.d = kept; cup.save_file(); mode = "shootout"
 	print("COPA OK")
+
+func _shot_groups() -> void:
+	cup.new_groups()
+	for i in 4: cup.finish_group([5,3,4,4][i], 3)
+	show_cup()
+
+func _groups_for_test() -> void:
+	if cup.d.groups.is_empty(): cup.new_groups()
+	show_groups()
+
+func _test_groups() -> void:
+	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/GRUPOS: " + what)
+	var kept: Dictionary = cup.d.duplicate(true); var tags := {}
+	fail.call(Cup.TEAMS.size() == 64 and Cup.COLORS.size() == 64, "64 times")
+	for t in Cup.TEAMS: fail.call(not tags.has(t[1]), "sigla repetida " + t[1]); tags[t[1]] = true
+	# cada time enfrenta os outros sete uma vez
+	var met := {}
+	for day in 7:
+		var seen := {}
+		for f in Cup.fixtures(day): met[[mini(f[0], f[1]), maxi(f[0], f[1])]] = true; seen[f[0]] = true; seen[f[1]] = true
+		fail.call(seen.size() == 8, "rodada %d" % day)
+	fail.call(met.size() == 28, "confrontos %d" % met.size())
+	var passed := 0; var spots := {}
+	for i in 120:
+		cup.d.grow = {}; cup.new_groups(); var all := {}
+		for g in cup.d.groups:
+			for id in g: all[id] = true
+		fail.call(all.size() == 64, "times nos grupos")
+		for day in 7:
+			fail.call(cup.d.stage == "groups" and cup.rival() > 0, "rival na rodada %d" % day)
+			var c := Cup.new(); c.load_file(); fail.call(c.d.gres == cup.d.gres and c.d.groups == cup.d.groups and c.d.gday == day and c.rival() == cup.rival(), "gravação da rodada %d" % day)
+			var win := randf() < 0.6; cup.finish_group(5 if win else 2, 3)
+			for g in 8:
+				var tb := cup.table(g); fail.call(tb.all(func(t): return t.j == day + 1 and t.v + t.e + t.d == t.j), "jogos")
+				for k in 7: fail.call(tb[k].pts >= tb[k + 1].pts, "ordem da tabela")
+		fail.call(cup.d.stage == "ko" and cup.d.tree[0].size() == 16, "oitavas")
+		var uniq := {}; for id in cup.d.tree[0]: uniq[id] = true
+		var should := {}; for g in 8: should[cup.table(g)[0].id] = true; should[cup.table(g)[1].id] = true
+		fail.call(uniq.size() == 16 and uniq.has_all(should.keys()), "classificados")
+		if cup.d.active:
+			passed += 1; spots[cup.d.slot] = true; fail.call(cup.d.tree[0][cup.d.slot] == 0 and should.has(0), "minha vaga")
+			while cup.d.active: cup.finish_match(true, 4, 2)
+		else: fail.call(not should.has(0) and cup.champion() > 0, "eliminado no grupo")
+	fail.call(passed > 20 and passed < 118, "classificações %d" % passed)
+	# partida interrompida continua na mesma cobrança
+	cup.new_groups(); cup.d.grow = {}; start("cup")
+	while me.size() + cpu.size() < 3 and state != "cup_over":
+		if state == "aim" and not cpu_turn: kick(Vector3(2.9, 1.0, 0), 0.6, 0.0, false)
+		if state == "wait": _cpu_kick()
+		_process(1.0/60.0)
+	var a := me.duplicate(); var c2 := cpu.duplicate(); _back(); _close_pause(); show_cup(); fail.call(not cup.d.live.is_empty(), "partida não ficou salva")
+	var disk := Cup.new(); disk.load_file(); cup.d = disk.d; start("cup")
+	fail.call(me == a and cpu == c2 and cpu_turn == (a.size() > c2.size()), "retomar %s %s" % [me, cpu]); _play_out(); fail.call(state == "cup_over" and cup.d.gday == 1 and cup.d.live.is_empty(), "fim da retomada %s" % state)
+	# campeonato inteiro pelo jogo
+	for i in 6: start("cup"); _play_out()
+	fail.call(cup.d.stage == "ko" and cup.d.gday == 7, "sete rodadas jogadas")
+	# habilidades mudam o jogo
+	var out: Array = []
+	for lv in [0, 5, 10, 20]:
+		cup.new_cup(); for q in 3: cup.finish_match(true, 4, 2)
+		cup.d.tree[3][(cup.d.slot >> 3) ^ 1] = 13; cup.d.grow = {"0": [lv, lv, lv]}; var mine_ := 0; var his := 0   # sempre o mesmo rival
+		for i in 150:
+			start("cup"); kick(Vector3([-1,1].pick_random() * 3.3, 1.7, 0), 0.75, 0.0, false); var n := 0
+			while not shot.done and n < 900: _process(1.0/60.0); n += 1
+			mine_ += int(me[0]); cup.d.live = {}; start("cup"); cpu_turn = true; state = "aim"; reset_kick(); state = "wait"; _cpu_kick(); n = 0
+			while not shot.done and n < 900: _process(1.0/60.0); n += 1
+			his += int(cpu[0]); cup.d.live = {}
+		out.append([roundi(mine_ / 1.5), roundi(his / 1.5)])
+	print("GRUPOS passou %d de 120; final com habilidade 0, 5, 10, 20 (eu, rival) em porcento %s" % [passed, out])
+	fail.call(out[3][0] > out[0][0] and out[3][1] < out[0][1], "habilidade sem efeito %s" % [out])
+	# muitos campeonatos: rivais evoluem sem passar do teto
+	cup.d.grow = {}; cup.d.wins = {}
+	for i in 30:
+		cup.new_groups()
+		while cup.d.active:
+			if cup.d.stage == "groups": cup.finish_group(5, 3)
+			else: cup.finish_match(true, 5, 3)
+	var tops: Array = range(1, 64).map(func(id): return cup.total(id)); fail.call(tops.max() <= 20.0 and tops.max() > 11.0, "evolução %s" % tops.max())
+	cup.d.points = 1; cup.d.grow["0"] = [0, 0, 0]; fail.call(cup.upgrade(1) and not cup.upgrade(1) and cup.skills(0)[1] == 1.0, "ponto gasto")
+	print("GRUPOS OK, mais forte após 30 campeonatos %.1f, mais fraco %.1f" % [tops.max(), tops.min()])
+	# aleatório
+	cfg.d.day = 2; cfg.d.weather = 3; var got := {}
+	for i in 60: start("training"); got["%s%d" % [is_day, sky_now]] = true
+	fail.call(got.size() == 6, "sorteio do clima %s" % [got]); cfg.d.day = 0; cfg.d.weather = 0; apply_settings()
+	cup.d = kept; cup.save_file(); mode = "shootout"
 
 func _test_learning() -> void:
 	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/APRENDE: " + what)
@@ -1865,7 +2067,7 @@ func _test_foul() -> void:
 ## nas telas sem rolagem, nada pode passar da borda de baixo
 func _test_fit() -> void:
 	cup.new_cup()
-	for f in [show_menu, show_net, show_map, show_names, show_results, show_cup, show_gear, show_challenges, show_freekick]:
+	for f in [show_menu, show_net, show_map, show_names, show_results, show_cup, show_new_cup, show_skills, func(): cup.new_groups(); show_groups(), show_cup, func(): group_tab = 2; show_groups(), show_gear, show_challenges, show_freekick]:
 		f.call(); await get_tree().process_frame; await get_tree().process_frame
 		var bottom := get_viewport().get_visible_rect().size.y
 		for b in root.find_children("*", "Button", true, false):
@@ -1874,22 +2076,25 @@ func _test_fit() -> void:
 	print("ENCAIXE OK %s" % ("paisagem" if wide else "retrato"))
 
 func _test_cast() -> void:
-	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "mapa": show_map, "copa": show_cup, "desafios": show_challenges, "equipamentos": show_gear, "campeao": show_champion.bind("a"), "resultados": show_results, "nomes": show_names, "top10": show_ranking, "update": show_update}
-	var bad: Array = []
+	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "mapa": show_map, "copa": show_cup, "desafios": show_challenges, "equipamentos": show_gear, "campeao": show_champion.bind("a"), "resultados": show_results, "nomes": show_names, "grupos": _groups_for_test, "habilidades": show_skills, "novo": show_new_cup, "top10": show_ranking, "update": show_update}
+	var bad: Array = []; var paths := 0
+	var heavy := ["nomes", "habilidades", "grupos", "resultados", "novo", "desafios", "top10"]   # listas longas: só com telas que mexem no cenário
 	for a in screens:
 		for b in screens:
+			if (a in heavy or b in heavy) and not (a in ["menu", "campeao", "copa", "rede"] or b in ["menu", "campeao", "copa", "rede"]): continue
+			if a in heavy and b in heavy: continue
 			for md in ["shootout", "training", "freekick", "cup"]:
 				await get_tree().process_frame   # libera as telas anteriores da memória
 				for with_keeper in [true, false]:
 					cfg.d.tr_keeper = with_keeper; cfg.d.fk_keeper = with_keeper
-					screens[a].call(); screens[b].call(); start(md)
+					screens[a].call(); screens[b].call(); cup.d.live = {}; start(md); paths += 1
 					var want: bool = with_keeper or md in ["shootout", "cup"]
 					var ok: bool = kicker.is_visible_in_tree() and kicker.body.is_visible_in_tree() and keeper.is_visible_in_tree() == want and ball.is_visible_in_tree()
 					ok = ok and kicker.position.distance_to(spot) < 4.5 and absf(keeper.position.x) < (0.6 if md == "freekick" else 0.1) and ball.position == spot and not trophy.visible
 					ok = ok and (spot == SPOT) == (md != "freekick") and wall.is_visible_in_tree() == (md == "freekick")
 					if not ok: bad.append("%s > %s > %s" % [a, b, md])
 	cfg.d.tr_keeper = true; cfg.d.fk_keeper = true
-	if bad.is_empty(): print("ELENCO OK em %d caminhos" % (screens.size() * screens.size() * 8))
+	if bad.is_empty(): print("ELENCO OK em %d caminhos" % paths)
 	else: push_error("BOLA/ELENCO falta alguém em %d caminhos, ex.: %s" % [bad.size(), ", ".join(bad.slice(0, 4))])
 
 func _test_ranking() -> void:
@@ -2090,7 +2295,7 @@ func _shots() -> void:
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
 	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
-		["resultados", func(): cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
+		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
 		["desafios", func(): deeds.count = {"gols": 7, "angulo": 3, "cavadinha": 1, "barreira": 1, "longe": 1, "vitorias": 5, "efeito": 3}; show_challenges()], ["bolas", func(): gear_tab = "ball"; cfg.d.gear_ball = 2; show_gear()],
 		["chuteiras", func(): gear_tab = "boot"; cfg.d.gear_boot = 4; show_gear()], ["uniformes", func(): gear_tab = "kit"; cfg.d.gear_kit = 2; show_gear()], ["taca", func(): cfg.d.gear_kit = 0; show_champion("Azul FC 4 x 2 Trovão Real")]]:
 		f[1].call()
