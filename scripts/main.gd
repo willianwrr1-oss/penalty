@@ -593,9 +593,10 @@ func _paint_swatches(h: HBoxContainer, current: int) -> void:
 			s.set_border_width_all(9 if i == current else 3); h.get_child(i).add_theme_stylebox_override(st, s)
 
 func _edit_name(key: String, shown: Label) -> void:
-	_name_sheet("Nome do time" if key == "home" else "Nome do rival", cfg.d[key], func(n: String): cfg.d[key] = n; cfg.save_file(); shown.text = n; shown.resized.emit())
+	_name_sheet("Nome do time" if key == "home" else "Nome do rival", cfg.d[key], func(n: String): cfg.d[key] = n; cfg.save_file(); shown.text = n; shown.resized.emit(), NAME_MAX,
+		func(n: String): return Cup.plain(n) == Cup.plain(cfg.d["away" if key == "home" else "home"]) or (key == "home" and cup.taken(n, 0, n)))
 
-func _name_sheet(title: String, current: String, done: Callable, most := NAME_MAX) -> void:
+func _name_sheet(title: String, current: String, done: Callable, most := NAME_MAX, used := Callable()) -> void:
 	var v := _sheet_base(title)
 	# no topo da tela, para o teclado não cobrir
 	var p: Control = v.get_parent(); p.anchor_top = 0.0; p.anchor_bottom = 0.0
@@ -607,8 +608,13 @@ func _name_sheet(title: String, current: String, done: Callable, most := NAME_MA
 		e.clear(); e.grab_focus()
 		if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): DisplayServer.virtual_keyboard_show("", Rect2(), DisplayServer.KEYBOARD_TYPE_DEFAULT, e.max_length, 0))
 	wipe.name = "wipe"; wipe.custom_minimum_size = Vector2(210, 130); wipe.add_theme_font_size_override("font_size", 40); wipe.focus_mode = Control.FOCUS_NONE; line.add_child(wipe)
+	var warn := Kit.text("", 40, Color("ff8a7d"), "bold"); warn.name = "warn"; warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; warn.visible = false; v.add_child(warn)
+	e.text_changed.connect(func(_t): warn.visible = false)
 	var ok := func():
-		var n := e.text.strip_edges()
+		var n := " ".join(e.text.split(" ", false))
+		if n != "" and used.is_valid() and used.call(n): # avisa e continua editando
+			warn.text = "Já existe um time chamado \"%s\". Escolha outro nome." % n; warn.visible = true
+			e.caret_column = e.text.length(); e.grab_focus(); e.edit.call_deferred(); return
 		if n != "": done.call(n)
 		_close_sheet()
 	e.text_submitted.connect(func(_s): ok.call()); v.add_child(_button("Salvar", ok, true))
@@ -861,6 +867,10 @@ func show_results() -> void:
 func show_names() -> void:
 	var v := _screen("names", "Nomes dos times")
 	var tip := Kit.text("Toque em um time para trocar o nome. A troca vale também para os próximos campeonatos.", 40, Kit.MUTED); tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(tip)
+	var twice := Kit.text("", 40, YELLOW, "bold"); twice.name = "twice"; twice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(twice)
+	var check := func(): # nomes repetidos de antes da 0.9.2
+		var l := cup.repeated(cfg.d.home); twice.visible = not l.is_empty(); twice.text = "Nomes repetidos, troque um deles: " + ", ".join(l)
+	check.call()
 	var b := _scroll(v); var cols: Array = [Kit.stack(0)]; b.add_child(cols[0])
 	if wide: cols.append(Kit.stack(0)); b.add_child(cols[1])
 	var groups := cols.map(func(c): return Kit.group(c))
@@ -872,9 +882,9 @@ func show_names() -> void:
 		h.add_child(chip); h.move_child(chip, 1); var tag := Kit.text(cup.tag_of(id), 42, Kit.MUTED, "head"); h.add_child(tag)
 		var shown: Label = Kit.fit(h.get_child(2), 30)
 		# troca só os textos da linha, para a lista continuar na mesma altura
-		h.get_parent().pressed.connect(func(): _name_sheet("Nome do time", cup.name_of(id), func(n: String): cup.set_name(id, n); shown.text = cup.name_of(id); shown.resized.emit(); tag.text = cup.tag_of(id)))
+		h.get_parent().pressed.connect(func(): _name_sheet("Nome do time", cup.name_of(id), func(n: String): cup.set_name(id, n); shown.text = cup.name_of(id); shown.resized.emit(); tag.text = cup.tag_of(id); check.call(), NAME_MAX, func(n: String): return cup.taken(n, id, cfg.d.home)))
 	_drag_through(b)
-	v.add_child(_button("Voltar aos nomes originais", func(): _ask("Restaurar todos os nomes?", "Restaurar", func(): cup.d.names = {}; cup.save_file(); show_names())))
+	v.add_child(_button("Voltar aos nomes originais", func(): _ask("Restaurar todos os nomes?", "Restaurar", func(): cup.restore_names(cfg.d.home); show_names())))
 
 func _cup_result(w: int) -> void:
 	var won := w == 1; var a := me.count(true); var b := cpu.count(true); var detail := "%s %d x %d %s" % [cfg.d.home, a, b, _their_name()]
@@ -883,7 +893,7 @@ func _cup_result(w: int) -> void:
 	if me.has(false): cup.d.clean = false
 	var title := "Classificado!" if won else "Eliminado"; var note := ""; var had: int = cup.d.points
 	if grouped:
-		cup.finish_group(a, b); title = {1: "Vitória!", 2: "Empate", -1: "Derrota"}[w]
+		cup.finish_group(a, b); title = "Vitória!" if won else "Derrota"
 		if cup.d.stage == "groups": note = "Você está em %dº no Grupo %s" % [cup.table(cup.my_group()).map(func(t): return t.id).find(0) + 1, Cup.LETTERS[cup.my_group()]]
 		elif cup.d.active: note = "Classificado para as oitavas!\nPróximo rival: %s" % cup.rival_name(); won = true
 		else: note = "Fim da fase de grupos: você não ficou entre os dois primeiros"
@@ -1484,7 +1494,7 @@ func winner() -> int:
 		if b > a + (n - me.size()): return -1
 		if me.size() == n and cpu.size() == n:
 			if a != b: return signi(a - b)
-			return 2 if (cup.d.stage == "groups" if mode == "cup" else not cfg.d.sudden) else 0   # no grupo pode empatar
+			return 2 if mode != "cup" and not cfg.d.sudden else 0   # no campeonato sempre há um vencedor
 		return 0
 	if me.size() == cpu.size() and a != b: return signi(a - b)
 	return 0
@@ -1842,6 +1852,10 @@ func _test_cup() -> void:
 	cup.d = kept; cup.save_file(); mode = "shootout"
 	print("COPA OK")
 
+func _shot_twice() -> void:
+	cup.d.names = {"3": cup.name_of(4)}; show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()
+	var e: LineEdit = sheet.find_children("*", "LineEdit", true, false)[0]; e.text = cup.name_of(12); e.text_submitted.emit(e.text)
+
 ## nomes com o máximo de letras em todas as telas
 func _shot_long() -> void:
 	cfg.d.home = "Associação Atlética do Mundo"; cfg.d.away = "Esporte Clube Vila Esperança"
@@ -1850,7 +1864,7 @@ func _shot_long() -> void:
 
 func _shot_groups() -> void:
 	cup.new_groups()
-	for i in 4: cup.finish_group([5,3,4,4][i], 3)
+	for i in 4: cup.finish_group([5,2,4,4][i], 3)
 	show_cup()
 
 func _groups_for_test() -> void:
@@ -1880,7 +1894,7 @@ func _test_groups() -> void:
 			var c := Cup.new(); c.load_file(); fail.call(c.d.gres == cup.d.gres and c.d.groups == cup.d.groups and c.d.gday == day and c.rival() == cup.rival(), "gravação da rodada %d" % day)
 			var win := randf() < 0.6; cup.finish_group(5 if win else 2, 3)
 			for g in 8:
-				var tb := cup.table(g); fail.call(tb.all(func(t): return t.j == day + 1 and t.v + t.e + t.d == t.j), "jogos")
+				var tb := cup.table(g); fail.call(tb.all(func(t): return t.j == day + 1 and t.v + t.d == t.j and t.e == 0), "jogo sem vencedor")
 				for k in 7: fail.call(tb[k].pts >= tb[k + 1].pts, "ordem da tabela")
 		fail.call(cup.d.stage == "ko" and cup.d.tree[0].size() == 16, "oitavas")
 		var uniq := {}; for id in cup.d.tree[0]: uniq[id] = true
@@ -1891,6 +1905,13 @@ func _test_groups() -> void:
 			while cup.d.active: cup.finish_match(true, 4, 2)
 		else: fail.call(not should.has(0) and cup.champion() > 0, "eliminado no grupo")
 	fail.call(passed > 20 and passed < 118, "classificações %d" % passed)
+	# campeonato começado na 0.9.1, com empates gravados
+	cup.new_groups(); cup.finish_group(4, 2); cup.finish_group(4, 2)
+	for g in 8: cup.d.gres[g][0] = [[3, 3], [4, 4], [2, 2], [5, 5]]
+	cup.save_file(); var older := Cup.new(); older.load_file(); var again := Cup.new(); again.load_file()
+	fail.call(older.d.gres == again.d.gres and range(8).all(func(g): return older.table(g).all(func(t): return t.e == 0 and t.j == 2)) and older.table(older.my_group()).filter(func(t): return t.id == 0)[0].v == 2, "empates antigos")
+	# 5 a 5 no grupo segue para a morte súbita
+	cup.new_groups(); start("cup"); me.assign([true,true,true,true,true]); cpu.assign(me); fail.call(winner() == 0, "empate no grupo"); me.append(true); cpu.append(false); fail.call(winner() == 1, "morte súbita no grupo"); cup.d.live = {}
 	# partida interrompida continua na mesma cobrança
 	cup.new_groups(); cup.d.grow = {}; start("cup")
 	while me.size() + cpu.size() < 3 and state != "cup_over":
@@ -2227,6 +2248,16 @@ func _test_names() -> void:
 	(sheet.find_child("wipe", true, false) as Button).pressed.emit()
 	if e.text != "" or not e.has_focus(): push_error("BOLA/NOMES limpar")
 	if e.max_length != 28: push_error("BOLA/NOMES limite %d" % e.max_length)
+	# nome repetido: avisa, não grava e continua aberto, mesmo com outra grafia
+	var mine: String = cfg.d.home
+	for n in [cup.name_of(12), "  " + cup.name_of(12).to_upper() + " ", Cup.plain(cup.name_of(13)), mine]:
+		e.text = n; e.text_submitted.emit(n); await get_tree().process_frame; await get_tree().process_frame
+		var w: Label = sheet.find_child("warn", true, false) if sheet else null
+		if w == null or not w.visible or cup.name_of(9) != before or not e.has_focus(): push_error("BOLA/NOMES aceitou repetido: " + n)
+	if not cup.taken(cup.name_of(5).to_lower(), 0, mine) or cup.taken(before, 9, mine): push_error("BOLA/NOMES taken")
+	cup.d.names = {"3": cup.name_of(4)}; if cup.repeated(mine) != [cup.name_of(4)]: push_error("BOLA/NOMES repetidos %s" % [cup.repeated(mine)])
+	cup.restore_names(Cup.TEAMS[7][0]); if not cup.repeated(Cup.TEAMS[7][0]).is_empty(): push_error("BOLA/NOMES restaurar")
+	cup.d.names = {}
 	e.text = "Time Novo"; e.text_submitted.emit(e.text); await get_tree().process_frame
 	if cup.name_of(9) != "Time Novo" or scroller.scroll_vertical != 900 or row.find_children("*", "Label", true, false)[0].text != "Time Novo": push_error("BOLA/NOMES salvar %s %d" % [cup.name_of(9), scroller.scroll_vertical])
 	get_viewport().gui_focus_changed.disconnect(seen); cup.d.names = kept; cup.save_file(); show_menu(); print("NOMES OK")
@@ -2333,7 +2364,7 @@ func _shots() -> void:
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
 	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
-		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
+		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["repetido", _shot_twice], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
 		["longo_grupo", _shot_groups], ["longo_grupos", func(): group_tab = -1; show_groups()], ["longo_grupo_c", func(): group_tab = 2; show_groups()], ["longo_forca", show_skills], ["longo_fim", func(): start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
 		["desafios", func(): deeds.count = {"gols": 7, "angulo": 3, "cavadinha": 1, "barreira": 1, "longe": 1, "vitorias": 5, "efeito": 3}; show_challenges()], ["bolas", func(): gear_tab = "ball"; cfg.d.gear_ball = 2; show_gear()],
 		["chuteiras", func(): gear_tab = "boot"; cfg.d.gear_boot = 4; show_gear()], ["uniformes", func(): gear_tab = "kit"; cfg.d.gear_kit = 2; show_gear()], ["taca", func(): cfg.d.gear_kit = 0; show_champion("Azul FC 4 x 2 Trovão Real")]]:

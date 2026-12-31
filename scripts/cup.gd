@@ -45,6 +45,7 @@ func load_file() -> void:
 	d.groups = d.groups.map(func(g): return g.map(func(x): return int(x)))
 	d.gres = d.gres.map(func(g): return g.map(func(day): return day.map(func(s): return s.map(func(x): return int(x)))))
 	if d.stage == "groups" and (d.groups.size() != 8 or d.gres.size() != 8): d.stage = "ko"; d.active = false; d.tree = []
+	if d.stage == "groups" and _settle_draws(): save_file()
 	if d.points < 0: d.points = d.titles * 7   # quem já ganhou taças antes das habilidades recebe os pontos delas
 
 func save_file() -> void:
@@ -123,9 +124,22 @@ func table(g: int, days := DAYS) -> Array:
 		return order.find(x.id) < order.find(y.id))
 	return rows
 
+## até a 0.9.1 o grupo aceitava empate. Num campeonato em andamento, cada um ganha um vencedor por morte súbita
+func _settle_draws() -> bool:
+	var any := false
+	for g in 8:
+		for day in d.gres[g].size():
+			var f := fixtures(day)
+			for m in 4:
+				var s: Array = d.gres[g][day][m]
+				if s.is_empty() or s[0] != s[1]: continue
+				var x: int = d.groups[g][f[m][0]]; var y: int = d.groups[g][f[m][1]]
+				s[0 if x == 0 or (y != 0 and randf() < chance(x, y)) else 1] += 1; any = true
+	return any
+
 func _group_sim(x: int, y: int) -> Array:
-	if randf() < 0.2: var t := randi_range(2, 5); return [t, t]
 	var first := randf() < chance(x, y); var win := randi_range(3, 5); var lose := win - randi_range(1, 3)
+	if randf() < 0.2: lose = randi_range(3, 5); win = lose + 1   # decidido na morte súbita
 	_won(x if first else y)
 	return [win, lose] if first else [lose, win]
 
@@ -196,6 +210,29 @@ static func short(n: String) -> String:
 	var w := n.strip_edges().split(" ", false)
 	if w.size() >= 3 and w[0].length() + w[1].length() + w[2].length() > 0: return (w[0].left(1) + w[1].left(1) + w[2].left(1)).to_upper()
 	return "".join(w).left(3).to_upper()
+## compara nomes sem diferenciar maiúsculas, acentos e espaços a mais
+static func plain(n: String) -> String:
+	var t := " ".join(n.to_lower().split(" ", false))
+	for p in [["á à â ã ä", "a"], ["é è ê ë", "e"], ["í ì î ï", "i"], ["ó ò ô õ ö", "o"], ["ú ù û ü", "u"], ["ç", "c"], ["ñ", "n"]]:
+		for c in p[0].split(" "): t = t.replace(c, p[1])
+	return t
+## já existe outro time com esse nome? id 0 é o time do jogador
+func taken(n: String, id: int, home: String) -> bool:
+	for i in 64:
+		if i != id and plain(home if i == 0 else name_of(i)) == plain(n): return true
+	return false
+func repeated(home: String) -> Array:
+	var seen := {}; var out: Array = []
+	for i in 64:
+		var n: String = home if i == 0 else name_of(i); var k := plain(n)
+		if seen.get(k, 0) == 1: out.append(n)
+		seen[k] = seen.get(k, 0) + 1
+	return out
+func restore_names(home: String) -> void:
+	d.names = {}
+	for i in range(1, 64):
+		if plain(TEAMS[i][0]) == plain(home): d.names[str(i)] = TEAMS[i][0] + " 2"
+	save_file()
 func set_name(id: int, n: String) -> void:
 	if n == TEAMS[id][0]: d.names.erase(str(id))
 	else: d.names[str(id)] = n

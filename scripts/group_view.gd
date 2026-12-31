@@ -1,5 +1,5 @@
 extends Control
-## Classificação de um grupo. Completa (com jogos, vitórias, empates, derrotas e saldo) ou resumida.
+## Classificação de um grupo. Completa (com jogos, vitórias, derrotas e saldo; empates só em campeonatos antigos) ou resumida.
 const Kit := preload("res://scripts/kit.gd")
 const Cup := preload("res://scripts/cup.gd")
 var cup: Cup
@@ -27,7 +27,8 @@ func _put(t: String, x: float, w: float, y: float, fs: int, col: Color, kind := 
 
 func _fill() -> void:
 	for c in get_children(): remove_child(c); c.queue_free()
-	var w := size.x; var fs := int(clampf(_row() * 0.48, 26, 46)); var cols: Array = [["P","pts"],["J","j"],["V","v"],["E","e"],["D","d"],["SG","sg"]] if full else [["P","pts"],["SG","sg"]]
+	var w := size.x; var fs := int(clampf(_row() * 0.48, 26, 46)); var cols: Array = [["P","pts"],["J","j"],["V","v"],["D","d"],["SG","sg"]] if full else [["P","pts"],["SG","sg"]]
+	if full and rows.any(func(t): return t.e > 0): cols.insert(3, ["E", "e"])
 	var cw := 68.0 if full else 58.0; var right := w - 18.0 - cw * cols.size()
 	_put("Grupo " + Cup.LETTERS[g], 26, 260, (_head() - _row()) / 2.0, 44 if full else 38, Kit.YELLOW, "title", HORIZONTAL_ALIGNMENT_LEFT)
 	for k in cols.size(): _put(cols[k][0], right + cw * k, cw, (_head() - _row()) / 2.0, 32 if full else 28, Kit.MUTED, "bold")

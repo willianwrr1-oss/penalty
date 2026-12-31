@@ -1,5 +1,5 @@
 extends RefCounted
 ## O workflow lê NAME daqui. Troque para lançar versão nova.
-const NAME := "0.9.1"
+const NAME := "0.9.2"
 const REPO := "willianwrr1-oss/penalty"
-const NOTES := "Correção: a tecla de apagar funciona ao trocar nomes. Nomes de times com até 28 letras, novo botão Limpar, e a lista de times não volta mais para o começo ao salvar."
+const NOTES := "Campeonato sem empates: 5 a 5 segue para a morte súbita também nos grupos. Nomes de times repetidos não são aceitos."
