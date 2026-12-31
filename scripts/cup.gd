@@ -30,7 +30,7 @@ const COLORS := ["ffffff", "4aa3e0", "0d5c75", "7a3fa0", "e8b81c", "8a1f2b", "d9
 var d := {}
 
 func _init() -> void: d = {"active": false, "slot": 0, "round": 0, "tree": [], "scores": [], "titles": 0, "played": 0, "last": "", "names": {}, "clean": true,
-	"stage": "ko", "format": "ko", "groups": [], "gres": [], "gday": 0, "live": {}, "grow": {}, "wins": {}, "cups": {}, "points": -1}
+	"stage": "ko", "format": "ko", "groups": [], "gres": [], "gday": 0, "live": {}, "grow": {}, "wins": {}, "cups": {}, "points": -1, "stats": {}}
 
 func load_file() -> void:
 	if not FileAccess.file_exists(PATH): d.points = 0; return
@@ -189,6 +189,16 @@ func _won(id: int) -> void:
 func _champion(id: int) -> void:
 	if id == 0: d.titles += 1; d.points += 3
 	else: d.cups[str(id)] = cups(id) + 1
+
+## estatísticas do time: disputas e campeonatos, a partir da 0.10.0. Taças e campeonatos jogados já eram contados antes
+func stat(k: String) -> int: return int(d.stats.get(k, 0))
+func record(mine: Array, theirs: Array, w: int, foe: String, in_cup: bool) -> void:
+	var t: Dictionary = d.stats; var a := mine.count(true); var b := theirs.count(true)
+	for q in [["games", 1], ["wins", int(w == 1)], ["losses", int(w == -1)], ["goals", a], ["shots", mine.size()], ["against", b], ["faced", theirs.size()],
+		["perfect", int(w == 1 and not mine.has(false))], ["sheets", int(b == 0)], ["sudden", int(w == 1 and mine.size() > 5)], ["cup_games", int(in_cup)], ["cup_wins", int(in_cup and w == 1)]]: t[q[0]] = stat(q[0]) + q[1]
+	t.run = stat("run") + 1 if w == 1 else 0; t.best_run = maxi(stat("best_run"), t.run)
+	if w == 1 and a - b > int(t.get("best", [0, 0, ""])[0]) - int(t.get("best", [0, 0, ""])[1]): t.best = [a, b, foe]
+	save_file()
 
 func upgrade(k: int) -> bool:
 	var g: Array = skills(0)

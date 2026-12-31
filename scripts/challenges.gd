@@ -6,9 +6,9 @@ const BALLS := [{"name": "Clássica", "ink": "050505", "base": "ededed"}, {"name
 	{"name": "Cometa", "ink": "19c8ff", "base": "142a6b", "glow": 0.25}, {"name": "Redemoinho", "ink": "e0217a", "base": "f4f4f8", "style": 1},
 	{"name": "Noturna", "ink": "101418", "base": "b6f21c", "glow": 0.35}, {"name": "Ouro", "ink": "8a5a08", "base": "ffc93a", "metal": 0.35, "glow": 0.12},
 	{"name": "Galáxia", "ink": "7b2cff", "base": "120a33", "style": 1, "glow": 0.3}, {"name": "Titânio", "ink": "3a4048", "base": "aab2bd", "metal": 0.6}, {"name": "Diamante", "ink": "e8fbff", "base": "5fd4ff", "metal": 0.25, "glow": 0.3},
-	{"name": "Campeã", "ink": "b3122a", "base": "ffd34d", "metal": 0.3, "glow": 0.18}]
+	{"name": "Campeã", "ink": "b3122a", "base": "ffd34d", "metal": 0.3, "glow": 0.18}, {"name": "Rubi", "ink": "3d0010", "base": "ff2d55", "metal": 0.35, "glow": 0.22}, {"name": "Lendária", "ink": "ffd34d", "base": "14161c", "style": 1, "metal": 0.4, "glow": 0.3}]
 const BOOTS := [{"name": "Branca", "color": "f2f2f7"}, {"name": "Neon", "color": "c4ff1f"}, {"name": "Trovão", "color": "1470ff"}, {"name": "Fogo", "color": "ff3a14"}, {"name": "Dourada", "color": "ffc02a"},
-	{"name": "Violeta", "color": "8a2be2"}, {"name": "Prata", "color": "aeb8c4"}, {"name": "Carbono", "color": "22262d"}, {"name": "Turquesa", "color": "12c9b4"}]
+	{"name": "Violeta", "color": "8a2be2"}, {"name": "Prata", "color": "aeb8c4"}, {"name": "Carbono", "color": "22262d"}, {"name": "Turquesa", "color": "12c9b4"}, {"name": "Esmeralda", "color": "0fbf5f"}]
 const KITS := [{"name": "Liso"}, {"name": "Listrado"}, {"name": "Faixa"}, {"name": "Metades"}, {"name": "Xadrez"}, {"name": "Degradê"}, {"name": "Argolas"}, {"name": "Realeza"}]
 const KINDS := {"ball": ["Bola", BALLS], "boot": ["Chuteira", BOOTS], "kit": ["Uniforme", KITS]}
 const LIST := [
@@ -35,7 +35,10 @@ const LIST := [
 	{"id": "perfeitas10", "title": "Perfeccionista", "text": "Vença 10 disputas sem perder cobrança", "n": 10, "prize": ["boot", 8], "long": true},
 	{"id": "tacas5", "title": "Dinastia", "text": "Ganhe 5 campeonatos", "n": 5, "prize": ["kit", 7], "long": true},
 	{"id": "invicta", "title": "Taça perfeita", "text": "Ganhe um campeonato sem perder cobrança", "n": 1, "prize": ["ball", 9], "long": true},
-	{"id": "gols500", "title": "Lenda da área", "text": "Marque 500 gols", "n": 500, "prize": ["ball", 8], "long": true}]
+	{"id": "gols500", "title": "Lenda da área", "text": "Marque 500 gols", "n": 500, "prize": ["ball", 8], "long": true},
+	{"id": "tacas12", "title": "Sala de troféus", "text": "Ganhe 12 campeonatos (3 modelos de taça)", "n": 12, "prize": ["boot", 9], "long": true},
+	{"id": "tacas48", "title": "Meia coleção", "text": "Ganhe 48 campeonatos (12 modelos de taça)", "n": 48, "prize": ["ball", 10], "long": true},
+	{"id": "tacas96", "title": "Coleção completa", "text": "Ganhe as 24 taças, 4 vezes cada", "n": 96, "prize": ["ball", 11], "long": true}]
 var count := {}
 var fresh: Array = []     # cumpridos na partida atual
 
@@ -48,6 +51,11 @@ func load_file() -> void:
 func save_file() -> void:
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f: f.store_string(JSON.stringify(count)); f.close()
+
+## taças ganhas antes de o desafio existir também contam
+func catch_up(titles: int) -> void:
+	for c in LIST:
+		if c.id in ["tacas12", "tacas48", "tacas96"]: count[c.id] = clampi(maxi(titles, count.get(c.id, 0)), 0, c.n)
 
 func progress(c: Dictionary) -> int: return count.get(c.id, 0)
 func done(c: Dictionary) -> bool: return progress(c) >= c.n
@@ -91,4 +99,4 @@ func on_match(won: bool, clean: bool) -> Array:
 	var out: Array = _step("vitorias", won) + _step("perfeita", won and clean) + _step("vitorias50", won) + _step("perfeitas10", won and clean); save_file(); return out
 
 func on_cup(round_won: int, clean := false) -> Array:
-	var out: Array = _step("semi", round_won >= 1) + _step("taca", round_won >= 3) + _step("tacas5", round_won >= 3) + _step("invicta", round_won >= 3 and clean); save_file(); return out
+	var out: Array = _step("semi", round_won >= 1) + _step("taca", round_won >= 3) + _step("tacas5", round_won >= 3) + _step("tacas12", round_won >= 3) + _step("tacas48", round_won >= 3) + _step("tacas96", round_won >= 3) + _step("invicta", round_won >= 3 and clean); save_file(); return out

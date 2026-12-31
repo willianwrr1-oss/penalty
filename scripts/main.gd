@@ -15,7 +15,9 @@ const CupView := preload("res://scripts/cup_view.gd")
 const Trophy := preload("res://scripts/trophy.gd")
 const Challenges := preload("res://scripts/challenges.gd")
 const PitchMap := preload("res://scripts/pitch_map.gd")
+const LAID := 0.205         # altura do quadril do goleiro deitado de lado no gramado
 const NAME_MAX := 28      # letras no nome dos times
+const Trophies := preload("res://scripts/trophies.gd")
 const GroupView := preload("res://scripts/group_view.gd")
 const SkillBar := preload("res://scripts/skill_bar.gd")
 const GoalPad := preload("res://scripts/goal_pad.gd")
@@ -92,13 +94,14 @@ var gear_tab := "ball"
 var pad: GoalPad
 var habits: Array = []    # últimas cobranças do jogador, que o goleiro memoriza
 var group_tab := -1       # -1 mostra os oito grupos
+var stats_from := ""      # "challenges" quando as estatísticas foram abertas pelos desafios
 var is_day := false       # horário e tempo em uso, já sorteados quando a opção é Aleatório
 var sky_now := 0
 var outed := false        # goleiro já reagiu ao costume nesta cobrança
 var demo := {}      # bola de demonstração da tela Rede do gol
 
 func _ready() -> void:
-	cfg.load_file(); rank.load_file(); cup.load_file(); deeds.load_file()
+	cfg.load_file(); rank.load_file(); cup.load_file(); deeds.load_file(); deeds.catch_up(cup.d.titles)
 	boot.open(V.NAME)
 	var test_args := OS.get_cmdline_user_args()
 	if test_args.has("--shots") or test_args.has("--selftest"): boot.reset()
@@ -239,6 +242,9 @@ func _back() -> void:
 		"map": show_freekick()
 		"gear": show_challenges()
 		"champion", "cup_over", "results", "names", "groups", "skills": show_cup()
+		"stats":
+			if stats_from == "": show_cup()
+			else: show_challenges()
 		"new_cup":
 			if cup.d.tree.is_empty() and cup.d.groups.is_empty(): show_menu()
 			else: show_cup()
@@ -743,7 +749,7 @@ func show_cup() -> void:
 		lines = ["%s x %s" % [cfg.d.home, cup.rival_name()], "Goleiro: %s. Força do rival: %d, sua: %d" % [cup.level_name(), roundi(cup.total(cup.rival())), roundi(cup.total(0))]]
 	elif cup.champion() == 0: title = "Você é o campeão!"; lines = ["A taça é do %s" % cfg.d.home]
 	else: title = "Fim da linha"; lines = ["Você caiu: %s" % str(cup.d.last).to_lower(), "Campeão: %s" % cup.name_of(cup.champion())]
-	lines.append("Suas taças: %d" % cup.d.titles)
+	lines.append(("Vale a taça: %s" % _cup_name(Trophies.model_of(cup.d.titles + 1))) if cup.d.active else "Suas taças: %d" % cup.d.titles)
 	side.add_child(Kit.text(title, 74, YELLOW, "title"))
 	for l in lines:
 		var tx := Kit.text(l, 42, Color("dde5f5")); Kit.fit(tx, 26); side.add_child(tx)
@@ -751,7 +757,7 @@ func show_cup() -> void:
 	for k in ["h_separation", "v_separation"]: more.add_theme_constant_override(k, 20)
 	var options: Array = [["Resultados", show_results]] if not grouped else []
 	if cup.d.format == "groups": options.append(["Todos os grupos", func(): group_tab = -1; show_groups()])
-	options.append(["Habilidades (%d)" % cup.d.points if cup.d.points > 0 else "Habilidades", show_skills]); options.append(["Nomes dos times", show_names])
+	options.append(["Habilidades (%d)" % cup.d.points if cup.d.points > 0 else "Habilidades", show_skills]); options.append(["Estatísticas", show_stats]); options.append(["Nomes dos times", show_names])
 	if cup.d.active: options.append(["Novo campeonato", func(): _ask("Abandonar este campeonato?", "Começar outro", show_new_cup)])
 	for o in options:
 		var mb := _button(o[0], o[1]); mb.custom_minimum_size.y = 108; mb.add_theme_font_size_override("font_size", 38); mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL; more.add_child(mb)
@@ -889,7 +895,7 @@ func show_names() -> void:
 func _cup_result(w: int) -> void:
 	var won := w == 1; var a := me.count(true); var b := cpu.count(true); var detail := "%s %d x %d %s" % [cfg.d.home, a, b, _their_name()]
 	var r: int = cup.d.round; var round_name := cup.round_name(); var grouped: bool = cup.d.stage == "groups"
-	deeds.on_match(won, not me.has(false))
+	deeds.on_match(won, not me.has(false)); cup.record(me, cpu, w, _their_name(), true)
 	if me.has(false): cup.d.clean = false
 	var title := "Classificado!" if won else "Eliminado"; var note := ""; var had: int = cup.d.points
 	if grouped:
@@ -915,20 +921,75 @@ func show_champion(detail: String) -> void:
 	mode = "shootout"; _clear(); cpu_turn = false; reset_kick(); mode = "cup"
 	state = "champion"; keeper.visible = false; target_ring.visible = false
 	kicker.position = Vector3(0, 0, 11.6); kicker.rotation.y = 0.0; ball.position = Vector3(0.75, 0.11, 12.0)
-	kicker.play("lift", 0.0); intro_t = 0.0; trophy.show_cup(); _dress(); _hold_trophy(); _frame_trophy()
+	kicker.play("lift", 0.0); intro_t = 0.0; trophy.show_cup(Trophies.model_of(cup.d.titles)); _dress(); _hold_trophy(); _frame_trophy()
 	world.cheer(); sfx.play("goal"); sfx.play("fanfare"); sfx.mood(2.0)
 	var top := Kit.stack(0); _anchored(top, Control.PRESET_TOP_WIDE, 60, 330)
-	top.add_child(_label("CAMPEÃO!", 170, YELLOW)); top.add_child(_label(detail, 44))
+	top.add_child(_label("CAMPEÃO!", 170, YELLOW)); top.add_child(_label(detail, 44)); top.add_child(_label("%s, %dª conquista" % [_cup_name(Trophies.model_of(cup.d.titles)), Trophies.won(Trophies.model_of(cup.d.titles), cup.d.titles)], 48, Color("ffe58a")))
 	var v := Kit.stack(20); root.add_child(v); v.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	var full := get_viewport().get_visible_rect().size; var pad := maxf((full.x - 900.0) / 2.0, 54.0)
 	v.offset_left = pad; v.offset_right = -pad
 	if _is_wide(): # textos à esquerda, jogador à direita
-		top.offset_top = full.y * 0.30; top.offset_left = 60; top.offset_right = -full.x * 0.5; v.offset_left = 120; v.offset_right = -full.x * 0.5 - 60
+		top.offset_top = full.y * 0.12; top.offset_left = 60; top.offset_right = -full.x * 0.5; v.offset_left = 120; v.offset_right = -full.x * 0.5 - 60
 	v.offset_top = -50; v.offset_bottom = -50; v.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	v.add_child(_label("+4 pontos de habilidade", 42, Color("2ecc8f"))); _unlocked(v); v.add_child(_button("Ver a chave", show_cup, true))
+	v.add_child(_label("+4 pontos de habilidade", 42, Color("2ecc8f")))
+	if cup.d.titles % Trophies.EACH == 0: v.add_child(_label("Nova taça em jogo: %s" % _cup_name(Trophies.model_of(cup.d.titles + 1)), 44, YELLOW))
+	_unlocked(v); v.add_child(_button("Ver a chave", show_cup, true))
 
 func _hold_trophy() -> void:
-	trophy.global_position = kicker.hands() + Vector3(0, -0.10, 0.02); trophy.rotation = Vector3(0, kicker.rotation.y, 0)
+	# a taça acompanha as mãos da animação, e depois os braços fecham a pegada nas laterais dela
+	var at := kicker.hands() + Vector3(0, kicker.PALM_AT * 0.9, 0.03)
+	at.y += maxf(trophy.grip[1] - 0.235, 0.0) * 0.6 * smoothstep(1.75, 2.05, at.y)   # taça pegada mais no alto: ergue mais, para a base não cobrir o rosto
+	trophy.global_position = at - Vector3(0, trophy.grip[1], 0); trophy.rotation = Vector3(0, kicker.rotation.y, 0)
+	kicker.hold(at, trophy.grip[0], trophy.grip[2])
+
+func _cup_name(i: int) -> String: return Trophies.LIST[i].name
+## imagem da taça i; as que ainda não foram ganhas aparecem só em silhueta
+func _cup_icon(i: int, size: int, won: bool) -> TextureRect:
+	var r := TextureRect.new(); r.texture = load("res://assets/ui/cups/%02d.png" % i); r.custom_minimum_size = Vector2(size, size)
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED; r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	r.size_flags_vertical = Control.SIZE_SHRINK_CENTER; r.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	if not won: r.modulate = Color(0.10, 0.17, 0.36)
+	return r
+
+## campeonato em disputa e quanto falta para a próxima taça
+func _next_cup(parent: Container) -> void:
+	var total: int = cup.d.titles; var i := Trophies.model_of(total + 1); var left := Trophies.EACH - total % Trophies.EACH
+	var p := PanelContainer.new(); p.add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 52, 36, 26)); parent.add_child(p); p.mouse_filter = Control.MOUSE_FILTER_PASS
+	var h := HBoxContainer.new(); h.add_theme_constant_override("separation", 30); h.mouse_filter = Control.MOUSE_FILTER_IGNORE; p.add_child(h); h.add_child(_cup_icon(i, 190, true))
+	var col := Kit.stack(8); col.alignment = BoxContainer.ALIGNMENT_CENTER; h.add_child(col)
+	for o in [["Taça em disputa", 36, Kit.MUTED, "bold"], [_cup_name(i), 50, Color.WHITE, "title"], ["%s para a próxima: %s" % ["Falta 1 título" if left == 1 else "Faltam %d títulos" % left, _cup_name(Trophies.model_of(total + left + 1))], 36, Color("ced7ea"), "body"]]:
+		col.add_child(Kit.fit(Kit.text(o[0], o[1], o[2], o[3]), 26))
+	col.add_child(SkillBar.new(20.0 * (Trophies.EACH - left) / Trophies.EACH, 0.0, 18.0))
+
+func show_stats() -> void:
+	if state != "stats": stats_from = "challenges" if state == "challenges" else ""
+	var v := _screen("stats", "Estatísticas"); var b := _scroll(v); var one := Kit.stack(40); b.add_child(one); var two := Kit.stack(24)
+	if wide: b.add_child(two)
+	_next_cup(one)
+	var total: int = cup.d.titles; var games := cup.stat("games"); var shots := cup.stat("shots"); var faced := cup.stat("faced")
+	var pct := func(a: int, n: int) -> String: return "0%" if n == 0 else "%d%%" % roundi(100.0 * a / n)
+	var best: Array = cup.d.stats.get("best", [])
+	for q in [["Campeonatos", [["Taças", str(total)], ["Campeonatos jogados", str(cup.d.played)], ["Aproveitamento", pct.call(total, cup.d.played)], ["Modelos de taça", "%d de %d" % [Trophies.collected(total), Trophies.LIST.size()]]]],
+		["Partidas", [["Jogadas", str(games)], ["Vitórias", "%d (%s)" % [cup.stat("wins"), pct.call(cup.stat("wins"), games)]], ["Derrotas", str(cup.stat("losses"))], ["Vitórias seguidas", "%d (recorde %d)" % [cup.stat("run"), cup.stat("best_run")]],
+			["Na morte súbita", str(cup.stat("sudden"))], ["Maior goleada", "%d x %d %s" % [int(best[0]), int(best[1]), best[2]] if best.size() == 3 else "ainda não"]]],
+		["Cobranças", [["Gols marcados", "%d de %d (%s)" % [cup.stat("goals"), shots, pct.call(cup.stat("goals"), shots)]], ["Gols sofridos", "%d de %d" % [cup.stat("against"), faced]], ["Rival não marcou", "%d (%s)" % [faced - cup.stat("against"), pct.call(faced - cup.stat("against"), faced)]],
+			["Vitórias sem errar", str(cup.stat("perfect"))], ["Partidas sem sofrer gol", str(cup.stat("sheets"))]]]]:
+		var g := Kit.group(one, q[0])
+		for l in q[1]:
+			var h := Kit.row(g, "s", "", l[0], func(): pass); h.get_parent().custom_minimum_size.y = 104
+			(h.get_child(0) as Label).add_theme_font_size_override("font_size", 40)
+			var val := Kit.text(l[1], 42, YELLOW, "head"); val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; val.size_flags_horizontal = Control.SIZE_EXPAND_FILL; val.size_flags_stretch_ratio = 1.1; h.add_child(Kit.fit(val, 26))
+		if q[0] == "Campeonatos" and not wide: one.add_child(two)   # em pé, a sala de troféus vem logo depois
+	var note := Kit.text("Partidas e cobranças somam a disputa e o campeonato, contadas a partir da versão 0.10.0. As taças contam todas.", 34, Kit.MUTED); note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(note)
+	two.add_child(Kit.text("Sala de troféus", 38, Kit.MUTED, "bold"))
+	var grid := GridContainer.new(); grid.columns = 3; grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL; two.add_child(grid)
+	for k in ["h_separation", "v_separation"]: grid.add_theme_constant_override(k, 20)
+	for i in Trophies.LIST.size():
+		var n := Trophies.won(i, total); var p := PanelContainer.new(); p.name = "cup%d" % i; p.add_theme_stylebox_override("panel", Kit.box(Kit.CARD, 40, 14, 20)); p.size_flags_horizontal = Control.SIZE_EXPAND_FILL; p.mouse_filter = Control.MOUSE_FILTER_PASS; grid.add_child(p)
+		var c := Kit.stack(6); p.add_child(c); c.add_child(_cup_icon(i, 230, n > 0))
+		var nm := Kit.text(_cup_name(i), 34, Color.WHITE if n > 0 else Kit.MUTED, "bold"); nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; nm.custom_minimum_size = Vector2(10, 88); c.add_child(nm)
+		var qt := Kit.text("x %d" % n if n > 0 else "não ganha", 46 if n > 0 else 32, YELLOW if n > 0 else Color("5470ad"), "title" if n > 0 else "body"); qt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; qt.custom_minimum_size.y = 62; c.add_child(qt)
+	_drag_through(b)
 
 func _frame_trophy() -> void:
 	var tall := not _is_wide(); var turn := sin(intro_t * 0.35) * 0.30
@@ -943,6 +1004,8 @@ func show_challenges() -> void:
 	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; v.add_child(head)
 	var b := _scroll(v); var one := Kit.stack(44); b.add_child(one); var two := one
 	if wide: two = Kit.stack(44); b.add_child(two)
+	_next_cup(one)
+	var rooms := _button("Estatísticas e sala de troféus", show_stats); rooms.name = "rooms"; one.add_child(rooms)
 	var groups := [Kit.group(one, "Primeiros desafios"), Kit.group(two, "Longo prazo")]
 	for i in Challenges.LIST.size():
 		var c: Dictionary = Challenges.LIST[i]; var ok := deeds.done(c)
@@ -1111,7 +1174,7 @@ func _score() -> void:
 
 func reset_kick() -> void:
 	state = "aim" if score_label else state
-	shot = {}; t = 0.0; swipe.clear(); world.net.still(); trophy.hide_cup()
+	shot = {}; t = 0.0; swipe.clear(); world.net.still(); trophy.hide_cup(); kicker.open_hands()
 	var foul: bool = mode == "freekick" and score_label != null
 	spot = SPOT
 	if foul: spot = _foul_spot()
@@ -1183,6 +1246,7 @@ func _on_resize() -> void:
 			"names": show_names()
 			"groups": show_groups()
 			"skills": show_skills()
+			"stats": show_stats()
 			"new_cup": show_new_cup()
 			"challenges": show_challenges()
 			"gear": show_gear()
@@ -1434,11 +1498,11 @@ func _move_keeper(time: float) -> void:
 	if u >= 1.0:
 		# queda livre até o corpo encostar no gramado, com leve deslize
 		var f: float = now - k.time
-		var fall := sqrt(2.0 * maxf(reach.y - 0.24, 0.0) / 9.8) + 0.02
+		var fall := sqrt(2.0 * maxf(reach.y - LAID, 0.0) / 9.8) + 0.02
 		var w := clampf(f / fall, 0.0, 1.0)
-		pos.y = lerpf(reach.y, 0.24, w * w)
+		pos.y = lerpf(reach.y, LAID, w * w)
 		pos.x += 0.55 * (1.0 - exp(-f * 3.0))
-		ang = lerpf(top, 90.0, smoothstep(0.0, 1.0, w))
+		ang = lerpf(top, 78.0, smoothstep(0.0, 1.0, w))
 	keeper.pivot.rotation.z = -k.side * deg_to_rad(ang)
 	keeper.pivot.position = Vector3(k.side * pos.x, pos.y, 0)
 
@@ -1577,7 +1641,7 @@ func _next() -> void:
 		var w := winner()
 		if w != 0:
 			if mode == "cup": _cup_result(w); return
-			deeds.on_match(w == 1, not me.has(false))
+			deeds.on_match(w == 1, not me.has(false)); cup.record(me, cpu, w, cfg.d.away, false)
 			_show_result({1:"Vitória!", -1:"Derrota", 2:"Empate"}[w], "%s %d x %d %s" % [cfg.d.home, me.count(true), cpu.count(true), cfg.d.away], w == 1)
 			return
 		cpu_turn = not cpu_turn
@@ -1612,6 +1676,7 @@ func _process(dt: float) -> void:
 		return
 	keeper_t += dt
 	_move_keeper(keeper_t)
+	if keeper.visible and shot.keeper.has("started"): keeper.rest_on_ground()
 	_follow_ball(dt)
 	if state == "fly":
 		var s: float = t / shot.dur
@@ -1748,7 +1813,7 @@ func _selftest() -> void:
 	assert(state == "over" and cpu.is_empty())
 	# PART roda só uma parte dos testes, para dividir em dois processos
 	var only := OS.get_environment("PART")
-	for q in [["1", _test_ranking], ["1", _test_foul], ["1", _test_places], ["1", _test_cup], ["2", _test_groups], ["3", _test_deeds], ["3", _test_learning], ["3", _test_outside], ["3", _test_guide]]:
+	for q in [["1", _test_ranking], ["1", _test_foul], ["1", _test_places], ["1", _test_cup], ["2", _test_groups], ["2", _test_trophies], ["3", _test_deeds], ["3", _test_learning], ["3", _test_outside], ["3", _test_guide]]:
 		if only != "" and q[0] != only: continue
 		var began := Time.get_ticks_msec(); q[1].call(); await get_tree().process_frame; await get_tree().process_frame   # libera as telas da memória
 		print("tempo %s %d s" % [q[1].get_method(), (Time.get_ticks_msec() - began) / 1000])
@@ -1847,10 +1912,16 @@ func _test_cup() -> void:
 	start("cup"); me = [true,true,true,true]; cpu = [false,false,false]; state = "result"; _next()
 	fail.call(state == "champion" and trophy.visible and kicker.is_visible_in_tree(), "cerimônia %s" % state)
 	for i in 240: _process(1.0/60.0)
-	fail.call(kicker.clip.name == "hold" and absf(trophy.global_position.x - kicker.position.x) < 0.4 and trophy.global_position.y > 1.8, "taça na mão %s" % trophy.global_position)
+	fail.call(kicker.clip.name == "hold" and absf(trophy.global_position.x - kicker.position.x) < 0.4 and trophy.global_position.y > 1.6, "taça na mão %s" % trophy.global_position)
 	_back(); fail.call(state == "cup" and not trophy.visible, "voltar da cerimônia")
 	cup.d = kept; cup.save_file(); mode = "shootout"
 	print("COPA OK")
+
+func _shot_stats() -> void:
+	cup.d.titles = 27; cup.d.played = 41; cup.d.stats = {"games": 212, "wins": 158, "losses": 54, "goals": 871, "shots": 1043, "against": 612, "faced": 1010, "run": 6, "best_run": 19, "sudden": 21, "perfect": 48, "sheets": 5, "best": [5, 0, "Trovão Real"]}; show_stats()
+
+func _shot_room() -> void:
+	_shot_stats(); await get_tree().process_frame; await get_tree().process_frame; scroller.scroll_vertical = 0 if wide else 760
 
 func _shot_twice() -> void:
 	cup.d.names = {"3": cup.name_of(4)}; show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()
@@ -1866,6 +1937,48 @@ func _shot_groups() -> void:
 	cup.new_groups()
 	for i in 4: cup.finish_group([5,2,4,4][i], 3)
 	show_cup()
+
+func _test_trophies() -> void:
+	var fail := func(ok: bool, what: String): if not ok: push_error("BOLA/TACAS: " + what)
+	var kept: Dictionary = cup.d.duplicate(true); var names := {}; var size := Trophies.LIST.size()
+	for n in range(0, 300):
+		var sum := 0
+		for i in size: sum += Trophies.won(i, n)
+		fail.call(sum == n, "soma das taças com %d títulos: %d" % [n, sum])
+		if n > 0: fail.call(Trophies.won(Trophies.model_of(n), n) == Trophies.won(Trophies.model_of(n), n - 1) + 1, "título %d" % n)
+	fail.call(Trophies.model_of(4) == 0 and Trophies.model_of(5) == 1 and Trophies.model_of(size * 4) == size - 1 and Trophies.model_of(size * 4 + 1) == 0, "troca a cada 4 e recomeço")
+	fail.call(Trophies.collected(8) == 2 and Trophies.collected(9) == 3 and Trophies.collected(500) == size, "modelos")
+	# as mãos encostam nas laterais de cada taça, com os braços alcançando
+	for i in size:
+		names[_cup_name(i)] = true; fail.call(ResourceLoader.exists("res://assets/ui/cups/%02d.png" % i), "imagem %d" % i)
+		cup.d.titles = i * 4 + 1; show_champion("5 x 3"); fail.call(trophy.model == i, "modelo na cerimônia %d" % i)
+		for clip in ["lift", "hold"]:
+			kicker.play(clip, 0.0, 1.0, true)
+			for k in 24:
+				kicker.advance(0.09); _hold_trophy()
+				for sd in ["L", "R"]:
+					var side := 1.0 if sd == "L" else -1.0; var b: int = kicker._bone("wrist." + sd); var m := Vector3(side, 1, 1); var p: Transform3D = kicker.pose[b]
+					var palm: Vector3 = kicker.skel.global_transform * (p.origin + p.basis * (kicker.FINGERS * m * kicker.PALM_AT)); var goal := trophy.global_position + Vector3(side * trophy.grip[0], trophy.grip[1], 0)
+					fail.call(palm.distance_to(goal) < 0.02, "mão %s longe da taça %d: %.3f" % [sd, i, palm.distance_to(goal)])
+	fail.call(names.size() == size, "nomes repetidos")
+	# goleiro: nada abaixo do gramado
+	start("shootout")
+	for g in [Vector2(2.9, 0.2), Vector2(-3.0, 1.0), Vector2(2.4, 2.1), Vector2(-1.0, 0.3), Vector2(0.2, 0.3), Vector2(0, 2.1)]:
+		reset_kick(); shot = {"keeper": {"goal": g, "side": signf(g.x) if absf(g.x) > 0.7 else 0.0, "delay": 0.05, "reach": 0.4, "time": 0.5}}
+		var low := 1.0
+		for i in 190:
+			keeper.advance(1.0 / 60.0); _move_keeper(i / 60.0)
+			if shot.keeper.has("started"): keeper.rest_on_ground()
+			for n in ["wrist.L", "wrist.R", "lowerarm01.L", "lowerarm01.R", "foot.L", "foot.R", "lowerleg01.L", "lowerleg01.R", "head"]: low = minf(low, (keeper.skel.global_transform * keeper.pose[keeper._bone(n)].origin).y)
+		fail.call(low > 0.04, "goleiro no gramado em %s: %.3f" % [g, low])
+	shot = {}
+	# estatísticas
+	cup.d.stats = {}; cup.record([true, true, false, true, true], [true, false, false, true, false], 1, "A", true); cup.record([true, false, false], [true, true, true], -1, "B", false); cup.record([true, true, true], [false, false, false], 1, "C", true)
+	fail.call(cup.stat("games") == 3 and cup.stat("goals") == 8 and cup.stat("shots") == 11 and cup.stat("against") == 5 and cup.stat("run") == 1 and cup.stat("cup_wins") == 2 and cup.stat("sheets") == 1 and cup.d.stats.best == [3, 0, "C"], "contas %s" % [cup.d.stats])
+	var c := Cup.new(); c.load_file(); fail.call(c.stat("goals") == 8 and int(c.d.stats.best[0]) == 3, "gravação"); cup.d.stats = c.d.stats; show_stats()
+	show_challenges(); show_stats(); _back(); fail.call(state == "challenges", "voltar aos desafios"); show_cup(); show_stats(); _back(); fail.call(state in ["cup", "new_cup"], "voltar ao campeonato %s" % state)
+	fail.call(up.tag_from(PackedStringArray(["Server: x", "location: https://github.com/a/b/releases/tag/v0.10.0-123\r"])) == "v0.10.0-123" and up.tag_from(PackedStringArray(["Server: x"])) == "", "versão pela página")
+	cup.d = kept; cup.save_file(); mode = "shootout"; print("TACAS OK")
 
 func _groups_for_test() -> void:
 	if cup.d.groups.is_empty(): cup.new_groups()
@@ -2031,7 +2144,7 @@ func _test_deeds() -> void:
 	deeds.on_cup(1); deeds.on_cup(3)
 	for i in 500: deeds.on_kick(by.call({"mode": "freekick", "wall": 5, "distance": 30.0, "level": 2.0}))
 	for i in 50: deeds.on_match(true, true)
-	for i in 5: deeds.on_cup(3, true)
+	for i in 96: deeds.on_cup(3, true)
 	fail.call(deeds.total_done() == Challenges.LIST.size(), "faltaram desafios: %s" % [deeds.count])
 	for k in Challenges.KINDS:
 		for i in Challenges.KINDS[k][1].size():
@@ -2105,7 +2218,7 @@ func _test_foul() -> void:
 ## nas telas sem rolagem, nada pode passar da borda de baixo
 func _test_fit() -> void:
 	cup.new_cup()
-	for f in [show_menu, show_net, show_map, show_names, show_results, show_cup, show_new_cup, show_skills, func(): cup.new_groups(); show_groups(), show_cup, func(): group_tab = 2; show_groups(), show_gear, show_challenges, show_freekick]:
+	for f in [show_menu, show_net, show_map, show_names, show_results, show_cup, show_new_cup, show_skills, show_stats, show_challenges, func(): cup.new_groups(); show_groups(), show_cup, func(): group_tab = 2; show_groups(), show_gear, show_challenges, show_freekick]:
 		f.call(); await get_tree().process_frame; await get_tree().process_frame
 		var bottom := get_viewport().get_visible_rect().size.y
 		for b in root.find_children("*", "Button", true, false):
@@ -2114,9 +2227,9 @@ func _test_fit() -> void:
 	print("ENCAIXE OK %s" % ("paisagem" if wide else "retrato"))
 
 func _test_cast() -> void:
-	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "mapa": show_map, "copa": show_cup, "desafios": show_challenges, "equipamentos": show_gear, "campeao": show_champion.bind("a"), "resultados": show_results, "nomes": show_names, "grupos": _groups_for_test, "habilidades": show_skills, "novo": show_new_cup, "top10": show_ranking, "update": show_update}
+	var screens := {"menu": show_menu, "config": show_settings, "treino": show_training, "times": show_teams, "rede": show_net, "falta": show_freekick, "mapa": show_map, "copa": show_cup, "desafios": show_challenges, "equipamentos": show_gear, "campeao": show_champion.bind("a"), "resultados": show_results, "nomes": show_names, "grupos": _groups_for_test, "habilidades": show_skills, "estatisticas": show_stats, "novo": show_new_cup, "top10": show_ranking, "update": show_update}
 	var bad: Array = []; var paths := 0
-	var heavy := ["nomes", "habilidades", "grupos", "resultados", "novo", "desafios", "top10"]   # listas longas: só com telas que mexem no cenário
+	var heavy := ["estatisticas", "nomes", "habilidades", "grupos", "resultados", "novo", "desafios", "top10"]   # listas longas: só com telas que mexem no cenário
 	for a in screens:
 		for b in screens:
 			if (a in heavy or b in heavy) and not (a in ["menu", "campeao", "copa", "rede"] or b in ["menu", "campeao", "copa", "rede"]): continue
@@ -2364,10 +2477,10 @@ func _shots() -> void:
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
 	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
-		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["repetido", _shot_twice], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
+		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["estatisticas", _shot_stats], ["trofeus", _shot_room], ["repetido", _shot_twice], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
 		["longo_grupo", _shot_groups], ["longo_grupos", func(): group_tab = -1; show_groups()], ["longo_grupo_c", func(): group_tab = 2; show_groups()], ["longo_forca", show_skills], ["longo_fim", func(): start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
 		["desafios", func(): deeds.count = {"gols": 7, "angulo": 3, "cavadinha": 1, "barreira": 1, "longe": 1, "vitorias": 5, "efeito": 3}; show_challenges()], ["bolas", func(): gear_tab = "ball"; cfg.d.gear_ball = 2; show_gear()],
-		["chuteiras", func(): gear_tab = "boot"; cfg.d.gear_boot = 4; show_gear()], ["uniformes", func(): gear_tab = "kit"; cfg.d.gear_kit = 2; show_gear()], ["taca", func(): cfg.d.gear_kit = 0; show_champion("Azul FC 4 x 2 Trovão Real")]]:
+		["chuteiras", func(): gear_tab = "boot"; cfg.d.gear_boot = 4; show_gear()], ["uniformes", func(): gear_tab = "kit"; cfg.d.gear_kit = 2; show_gear()], ["taca", func(): cfg.d.gear_kit = 0; cup.d.titles = 4; show_champion("Azul FC 4 x 2 Trovão Real")]]:
 		f[1].call()
 		for i in 4: keeper.advance(0.1); kicker.advance(0.1); await get_tree().process_frame
 		if f[0] == "taca":

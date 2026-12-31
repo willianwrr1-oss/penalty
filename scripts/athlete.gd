@@ -197,6 +197,11 @@ func _send_bones() -> void:
 		var p: int = data.parents[b]; var j: Vector3 = data.joints[b]
 		var local := Transform3D(Basis(last_q[b]), last_root if p < 0 else j - data.joints[p])
 		pose[b] = local if p < 0 else pose[p] * local
+	_upload()
+
+func _upload() -> void:
+	for b in last_q.size():
+		var j: Vector3 = data.joints[b]
 		var m: Transform3D = pose[b] * Transform3D(Basis.IDENTITY, -j)
 		bones[b*3] = Vector4(m.basis.x.x, m.basis.y.x, m.basis.z.x, m.origin.x)
 		bones[b*3+1] = Vector4(m.basis.x.y, m.basis.y.y, m.basis.z.y, m.origin.y)
@@ -212,3 +217,74 @@ func hands() -> Vector3:
 
 func hips() -> Vector3:
 	return skel.global_transform * last_root
+
+# ---------- contato: gramado e taça ----------
+## mão esquerda na pose de repouso, medida na malha: direção dos dedos, frente da palma e centro da palma
+const FINGERS := Vector3(0.0288, -0.7109, 0.7027)
+const PALM := Vector3(-0.7852, -0.4511, -0.4243)
+const PALM_AT := 0.075
+
+func _bone(n: String) -> int: return data.names.find(n)
+
+## gira um osso em torno da própria junta e leva junto tudo que está preso a ele
+func _swing(b: int, q: Quaternion) -> void:
+	var o := pose[b].origin; var spin := Basis(q); var moved := {b: true}
+	pose[b].basis = spin * pose[b].basis
+	for c in range(b + 1, pose.size()):
+		if moved.has(data.parents[c]): moved[c] = true; pose[c] = Transform3D(spin * pose[c].basis, o + spin * (pose[c].origin - o))
+
+## sobe o ponto p, preso ao osso b, até a altura h (up e zero são o gramado no espaço do atleta)
+func _raise(b: int, p: Vector3, h: float, up: Vector3, zero: float) -> void:
+	var o := pose[b].origin; var v := p - o; var l := v.length(); var y := v.dot(up)
+	var need := h - (o.dot(up) + zero)
+	if y >= need or l < 0.001: return
+	var flat := v - up * y
+	if flat.length() < 0.01: flat = pose[b].basis.z - up * pose[b].basis.z.dot(up)
+	_swing(b, Quaternion(flat.cross(up).normalized(), asin(clampf(need / l, -0.98, 0.98)) - asin(clampf(y / l, -1.0, 1.0))))
+
+## leva a ponta de dois ossos (braço ou perna) até o alvo, dobrando a junta do meio para o lado em que ela já está
+func _reach(a: int, b: int, c: int, target: Vector3, bend: Vector3) -> void:
+	var o := pose[a].origin; var l1 := pose[b].origin.distance_to(o); var l2 := pose[c].origin.distance_to(pose[b].origin)
+	var d := target - o; var l := clampf(d.length(), absf(l1 - l2) + 0.02, (l1 + l2) * 0.998); d = d.normalized()
+	var side := pose[b].origin - o; side -= d * side.dot(d); side = side.normalized() * minf(side.length() * 12.0, 1.0) + bend * 0.25
+	side = (side - d * side.dot(d)).normalized()
+	var k := (l1 * l1 + l * l - l2 * l2) / (2.0 * l1 * l); var mid := o + (d * k + side * sqrt(maxf(1.0 - k * k, 0.0))) * l1
+	_swing(a, Quaternion((pose[b].origin - o).normalized(), (mid - o).normalized()))
+	_swing(b, Quaternion((pose[c].origin - pose[b].origin).normalized(), (o + d * l - pose[b].origin).normalized()))
+
+## nada do corpo passa para baixo do gramado: braços, mãos e pernas cedem ao tocar nele
+func rest_on_ground() -> void:
+	var xf := skel.global_transform; var up := (xf.basis.inverse() * Vector3.UP).normalized(); var zero := xf.origin.y
+	for sd in ["L", "R"]:
+		var hip := _bone("upperleg01." + sd); var knee := _bone("lowerleg01." + sd); var foot := _bone("foot." + sd); var toe := _bone("toe2-1." + sd)
+		var y := pose[foot].origin.dot(up) + zero
+		if y < 0.075: _reach(hip, knee, foot, pose[foot].origin + up * (0.075 - y), pose[hip].basis.z)
+		_raise(hip, pose[knee].origin, 0.085, up, zero)
+		_raise(knee, pose[foot].origin, 0.075, up, zero)
+		_raise(foot, pose[toe].origin + pose[toe].basis * Vector3(0, -0.03, 0.075), 0.005, up, zero)
+		_raise(foot, pose[foot].origin + pose[foot].basis * Vector3(0, -0.075, -0.05), 0.0, up, zero)
+		var arm := _bone("upperarm01." + sd); var elbow := _bone("lowerarm01." + sd); var hand := _bone("wrist." + sd); var m := Vector3(1 if sd == "L" else -1, 1, 1)
+		_raise(arm, pose[elbow].origin, 0.075, up, zero)
+		_raise(elbow, pose[hand].origin, 0.055, up, zero)
+		for i in 2: # pontas dos dedos, dorso, palma e polegar
+			for p in [[0.165, 0.0, 0.0], [0.12, 0.0, -0.045], [0.10, 0.075, 0.0], [0.10, -0.06, 0.0]]:
+				var at: Vector3 = FINGERS * p[0] + FINGERS.cross(PALM) * p[1] + PALM * p[2]
+				_raise(hand, pose[hand].origin + pose[hand].basis * (at * m), 0.022, up, zero)
+	_upload()
+
+## segura um objeto pelas laterais. centro e altura no mundo; half é a meia largura no ponto da pegada
+func hold(center: Vector3, half: float, curl: float) -> void:
+	var xf := skel.global_transform; var c := xf.affine_inverse() * center; var up := Vector3.UP
+	for sd in ["L", "R"]:
+		var sign_x := 1.0 if sd == "L" else -1.0; var m := Vector3(sign_x, 1, 1)
+		var arm := _bone("upperarm01." + sd); var elbow := _bone("lowerarm01." + sd); var hand := _bone("wrist." + sd)
+		var inward := Vector3(-sign_x, 0, 0); var fore := (pose[hand].origin - pose[elbow].origin).normalized()
+		var f := up * 0.8 + fore * 0.5; f = (f - inward * f.dot(inward)).normalized()
+		var a := Basis(FINGERS * m, PALM * m, (FINGERS * m).cross(PALM * m)).orthonormalized(); var to := Basis(f, inward, f.cross(inward))
+		_reach(arm, elbow, hand, c - inward * (half + 0.006) - f * PALM_AT, Vector3(sign_x, -0.2, 0.3))
+		pose[hand].basis = to * a.inverse()
+	_upload()
+	for i in mats.size(): mats[i].set_shader_parameter("grip", curl)
+
+func open_hands() -> void:
+	for x in mats: x.set_shader_parameter("grip", 0.0)

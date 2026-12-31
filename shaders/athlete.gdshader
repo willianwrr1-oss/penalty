@@ -17,6 +17,7 @@ varying float extra;
 void vertex(){
  r=vec3(UV.x, UV.y, UV2.x); extra=UV2.y;
  if(part==6 && keeper){ VERTEX+=NORMAL*0.009; }
+ if(part==6){ close_hand(CUSTOM0,VERTEX,NORMAL); }
  skin_vertex(CUSTOM0,CUSTOM1,VERTEX,NORMAL);
 }
 // ruído pronto em textura: uma leitura no lugar de dezenas de contas por ponto da tela
