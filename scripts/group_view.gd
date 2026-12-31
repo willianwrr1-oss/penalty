@@ -22,6 +22,7 @@ func _row() -> float: return minf((size.y - _head() - 14.0) / 8.0, 112.0)
 
 func _put(t: String, x: float, w: float, y: float, fs: int, col: Color, kind := "head", align := HORIZONTAL_ALIGNMENT_CENTER) -> void:
 	var l := Kit.text(t, fs, col, kind); l.horizontal_alignment = align; l.clip_text = true; l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if align == HORIZONTAL_ALIGNMENT_LEFT: Kit.fit(l, 24 if full else 20); l.custom_minimum_size.y = 0
 	add_child(l); l.size = Vector2(w, _row()); l.position = Vector2(x, y)
 
 func _fill() -> void:

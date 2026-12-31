@@ -26,6 +26,17 @@ static func text(t: String, size := 46, color := Color.WHITE, kind := "body") ->
 	l.add_theme_color_override("font_color", color)
 	return l
 
+## diminui a letra até o texto caber na largura; abaixo do mínimo, corta com reticências
+static func fit(l: Label, smallest := 28) -> Label:
+	var full := l.get_theme_font_size("font_size"); var f := l.get_theme_font("font")
+	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.clip_text = true
+	l.custom_minimum_size.y = maxf(l.custom_minimum_size.y, f.get_height(full))
+	l.resized.connect(func():
+		var w := f.get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1, full).x
+		var fs := full if w <= l.size.x else maxi(smallest, int(full * (l.size.x - 2.0) / w))
+		if fs != l.get_theme_font_size("font_size"): l.add_theme_font_size_override("font_size", fs))
+	return l
+
 static func icon(name: String, size := 62, color := Color("8fb0ff")) -> TextureRect:
 	var r := TextureRect.new(); r.texture = load("res://assets/ui/%s.svg" % name)
 	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE; r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED

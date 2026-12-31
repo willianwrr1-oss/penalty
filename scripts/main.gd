@@ -15,6 +15,7 @@ const CupView := preload("res://scripts/cup_view.gd")
 const Trophy := preload("res://scripts/trophy.gd")
 const Challenges := preload("res://scripts/challenges.gd")
 const PitchMap := preload("res://scripts/pitch_map.gd")
+const NAME_MAX := 28      # letras no nome dos times
 const GroupView := preload("res://scripts/group_view.gd")
 const SkillBar := preload("res://scripts/skill_bar.gd")
 const GoalPad := preload("res://scripts/goal_pad.gd")
@@ -435,7 +436,7 @@ func show_menu() -> void:
 	hv.offset_left = 52; hv.offset_right = -52; hv.offset_bottom = -50; hv.alignment = BoxContainer.ALIGNMENT_END
 	hv.add_child(Kit.text("Disputa de pênaltis", 104, Color.WHITE, "title"))
 	var sub := Kit.text("%s x %s, %d cobranças" % [cfg.d.home, cfg.d.away, cfg.d.kicks], 42, Color("ced7ea"))
-	sub.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; hv.add_child(sub); hv.add_child(Kit.gap(12))
+	Kit.fit(sub, 26); hv.add_child(sub); hv.add_child(Kit.gap(12))
 	hv.add_child(_button("Jogar", start.bind("shootout"), true))
 	var side := Kit.stack(30); body.add_child(side)
 	for line in [[["cup", "Campeonato", show_cup], ["star", "Desafios", show_challenges]], [["target", "Só bater\npênaltis", show_training], ["falta", "Cobrança\nde falta", show_freekick]]]:
@@ -565,7 +566,7 @@ func show_teams() -> void:
 		var g := Kit.group(side, t2[0]); var key: String = t2[1]
 		var l := Kit.text(cfg.d[key], 46, Kit.MUTED)
 		var h := Kit.row(g, key, "edit", "Nome", func(): _edit_name(key, l))
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.custom_minimum_size.x = 420
+		Kit.fit(l, 28); l.custom_minimum_size.x = 560
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(l)
 		g.add_child(_swatches(t2[2]))
 	# os dois uniformes posam de frente
@@ -592,21 +593,28 @@ func _paint_swatches(h: HBoxContainer, current: int) -> void:
 			s.set_border_width_all(9 if i == current else 3); h.get_child(i).add_theme_stylebox_override(st, s)
 
 func _edit_name(key: String, shown: Label) -> void:
-	_name_sheet("Nome do time" if key == "home" else "Nome do rival", cfg.d[key], func(n: String): cfg.d[key] = n; cfg.save_file(); shown.text = n)
+	_name_sheet("Nome do time" if key == "home" else "Nome do rival", cfg.d[key], func(n: String): cfg.d[key] = n; cfg.save_file(); shown.text = n; shown.resized.emit())
 
-func _name_sheet(title: String, current: String, done: Callable) -> void:
+func _name_sheet(title: String, current: String, done: Callable, most := NAME_MAX) -> void:
 	var v := _sheet_base(title)
 	# no topo da tela, para o teclado não cobrir
 	var p: Control = v.get_parent(); p.anchor_top = 0.0; p.anchor_bottom = 0.0
 	p.offset_top = 60; p.offset_bottom = 60; p.grow_vertical = Control.GROW_DIRECTION_END
-	var e := LineEdit.new(); e.text = current; e.max_length = 18; e.custom_minimum_size.y = 130
-	e.add_theme_font_size_override("font_size", 52); v.add_child(e)
+	var e := LineEdit.new(); e.text = current; e.max_length = most; e.custom_minimum_size.y = 130
+	e.add_theme_font_size_override("font_size", 46); e.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var line := HBoxContainer.new(); line.add_theme_constant_override("separation", 20); v.add_child(line); line.add_child(e)
+	var wipe := _button("Limpar", func():
+		e.clear(); e.grab_focus()
+		if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): DisplayServer.virtual_keyboard_show("", Rect2(), DisplayServer.KEYBOARD_TYPE_DEFAULT, e.max_length, 0))
+	wipe.name = "wipe"; wipe.custom_minimum_size = Vector2(210, 130); wipe.add_theme_font_size_override("font_size", 40); wipe.focus_mode = Control.FOCUS_NONE; line.add_child(wipe)
 	var ok := func():
 		var n := e.text.strip_edges()
 		if n != "": done.call(n)
 		_close_sheet()
 	e.text_submitted.connect(func(_s): ok.call()); v.add_child(_button("Salvar", ok, true))
-	e.grab_focus(); e.caret_column = e.text.length()
+	# o cursor vai para o fim ANTES do foco: o teclado do Android só recebe o texto à esquerda dele.
+	# Na ordem inversa recebia texto vazio e a tecla de apagar não tinha o que apagar.
+	e.caret_column = e.text.length(); e.grab_focus()
 
 ## modelo, formato, cor e balanço da rede, com a bola entrando a cada troca
 func show_net() -> void:
@@ -732,7 +740,7 @@ func show_cup() -> void:
 	lines.append("Suas taças: %d" % cup.d.titles)
 	side.add_child(Kit.text(title, 74, YELLOW, "title"))
 	for l in lines:
-		var tx := Kit.text(l, 42, Color("dde5f5")); tx.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; side.add_child(tx)
+		var tx := Kit.text(l, 42, Color("dde5f5")); Kit.fit(tx, 26); side.add_child(tx)
 	var more := GridContainer.new(); more.columns = 2; side.add_child(more)
 	for k in ["h_separation", "v_separation"]: more.add_theme_constant_override(k, 20)
 	var options: Array = [["Resultados", show_results]] if not grouped else []
@@ -791,8 +799,8 @@ func _game_row(g: VBoxContainer, x: int, y: int, score: Array) -> void:
 	for i in 2:
 		var id: int = pair[i]; var lost: bool = done and int(score[i]) < int(score[1 - i])
 		var l := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, Color(YELLOW if id == 0 else Color.WHITE, 0.5 if lost else 1.0), "bold")
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.custom_minimum_size.x = 10; l.clip_text = true
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if i == 0 else HORIZONTAL_ALIGNMENT_LEFT; h.add_child(l)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL; l.custom_minimum_size.x = 10
+		Kit.fit(l, 24); l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if i == 0 else HORIZONTAL_ALIGNMENT_LEFT; h.add_child(l)
 		if i == 0:
 			var sc := Kit.text("%d x %d" % [int(score[0]), int(score[1])] if done else "x", 50, YELLOW if done else Kit.MUTED, "title"); sc.custom_minimum_size.x = 130; sc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; h.add_child(sc)
 
@@ -804,7 +812,7 @@ func show_skills() -> void:
 	var left: int = cup.d.points
 	var head := Kit.text("Você tem %d %s para distribuir." % [left, "ponto" if left == 1 else "pontos"] if left > 0 else "Cada vitória no campeonato vale 1 ponto. A taça vale mais 3.", 44, YELLOW if left > 0 else Kit.MUTED, "bold")
 	head.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; one.add_child(head)
-	var mine := cup.skills(0); var g := Kit.group(one, "%s, %d vitórias e %d taças" % [cfg.d.home, cup.wins(0), cup.cups(0)])
+	var mine := cup.skills(0); var g := Kit.group(one, "Seu time: %d vitórias e %d taças" % [cup.wins(0), cup.cups(0)])
 	for k in 3:
 		var h := Kit.row(g, "s%d" % k, ["target", "bolt", "glove"][k], "", func(): pass); h.get_parent().custom_minimum_size.y = 190
 		var old := h.get_child(1); h.remove_child(old); old.queue_free()
@@ -826,7 +834,7 @@ func show_skills() -> void:
 		var num := Kit.text(str(place), 38, Kit.MUTED, "head"); num.custom_minimum_size.x = 48; h.add_child(num)
 		var chip := ColorRect.new(); chip.color = COLORS[cfg.d.home_color][1] if id == 0 else Color(Cup.COLORS[id]); chip.custom_minimum_size = Vector2(12, 62); chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER; chip.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(chip)
 		var col := Kit.stack(6); col.alignment = BoxContainer.ALIGNMENT_CENTER; h.add_child(col)
-		var nm := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, YELLOW if id == 0 else Color.WHITE, "bold"); nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; col.add_child(nm)
+		var nm := Kit.text(cfg.d.home if id == 0 else cup.name_of(id), 40, YELLOW if id == 0 else Color.WHITE, "bold"); Kit.fit(nm, 28); col.add_child(nm)
 		col.add_child(SkillBar.new(cup.total(id), cup.total(id) - cup.growth(id) if id > 0 else 0.0, 16.0))
 		var won: int = cup.wins(id); var tz: int = cup.cups(id)
 		var st := Kit.text("%d V%s" % [won, "" if tz == 0 else ", %d T" % tz], 34, Kit.MUTED); st.custom_minimum_size.x = 130; st.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(st)
@@ -858,10 +866,13 @@ func show_names() -> void:
 	var groups := cols.map(func(c): return Kit.group(c))
 	for id in range(1, 64):
 		var g: VBoxContainer = groups[(id - 1) * groups.size() / 63]
-		var h := Kit.row(g, "team%d" % id, "edit", cup.name_of(id), func(): _name_sheet("Nome do time", cup.name_of(id), func(n: String): cup.set_name(id, n); show_names()))
+		var h := Kit.row(g, "team%d" % id, "edit", cup.name_of(id), func(): pass)
 		h.get_parent().custom_minimum_size.y = 132
 		var chip := ColorRect.new(); chip.color = Color(Cup.COLORS[id]); chip.custom_minimum_size = Vector2(14, 60); chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER; chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		h.add_child(chip); h.move_child(chip, 1); h.add_child(Kit.text(cup.tag_of(id), 42, Kit.MUTED, "head"))
+		h.add_child(chip); h.move_child(chip, 1); var tag := Kit.text(cup.tag_of(id), 42, Kit.MUTED, "head"); h.add_child(tag)
+		var shown: Label = Kit.fit(h.get_child(2), 30)
+		# troca só os textos da linha, para a lista continuar na mesma altura
+		h.get_parent().pressed.connect(func(): _name_sheet("Nome do time", cup.name_of(id), func(n: String): cup.set_name(id, n); shown.text = cup.name_of(id); shown.resized.emit(); tag.text = cup.tag_of(id)))
 	_drag_through(b)
 	v.add_child(_button("Voltar aos nomes originais", func(): _ask("Restaurar todos os nomes?", "Restaurar", func(): cup.d.names = {}; cup.save_file(); show_names())))
 
@@ -1066,7 +1077,7 @@ func _board_row(color: Color, title: String, marks: Array, total: int, value: St
 	var c := ColorRect.new(); c.color = color; c.custom_minimum_size = Vector2(12, 48)
 	c.size_flags_vertical = Control.SIZE_SHRINK_CENTER; c.mouse_filter = Control.MOUSE_FILTER_IGNORE; h.add_child(c)
 	var l := Kit.text(title, 46, Color.WHITE, "head"); l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS; h.add_child(l)
+	Kit.fit(l, 24); h.add_child(l)
 	if total > 0: h.add_child(Kit.Dots.new(marks, total))
 	var n := Kit.text(value, 58, YELLOW, "title"); n.custom_minimum_size.x = 46
 	n.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; h.add_child(n)
@@ -1508,7 +1519,7 @@ func _show_result(title: String, detail: String, won: bool) -> void:
 
 func _edit_player(b: Button, place: int) -> void:
 	_name_sheet("Nome no ranking", cfg.d.player, func(n: String):
-		cfg.d.player = n; cfg.save_file(); rank.rename(mode, place, n); b.text = "Nome no ranking: " + n)
+		cfg.d.player = n; cfg.save_file(); rank.rename(mode, place, n); b.text = "Nome no ranking: " + n, 18)
 
 func show_ranking() -> void:
 	var v := _screen("ranking", "Top 10")
@@ -1830,6 +1841,12 @@ func _test_cup() -> void:
 	_back(); fail.call(state == "cup" and not trophy.visible, "voltar da cerimônia")
 	cup.d = kept; cup.save_file(); mode = "shootout"
 	print("COPA OK")
+
+## nomes com o máximo de letras em todas as telas
+func _shot_long() -> void:
+	cfg.d.home = "Associação Atlética do Mundo"; cfg.d.away = "Esporte Clube Vila Esperança"
+	for id in range(1, 64): cup.d.names[str(id)] = "União Esportiva Campo Grande"
+	show_menu()
 
 func _shot_groups() -> void:
 	cup.new_groups()
@@ -2192,6 +2209,27 @@ func _test_navigation() -> void:
 	notification(NOTIFICATION_WM_GO_BACK_REQUEST); assert(pause_box != null)
 	show_menu()
 	print("NAVEGACAO OK")
+	await _test_names()
+
+## o teclado precisa receber o nome inteiro (cursor no fim quando o campo ganha o foco), e apagar tem de funcionar
+func _test_names() -> void:
+	var at := [-1]; var seen := func(c: Control): if c is LineEdit: at[0] = c.caret_column
+	get_viewport().gui_focus_changed.connect(seen); var kept: Dictionary = cup.d.names.duplicate(); cup.d.names = {}
+	show_names(); for i in 3: await get_tree().process_frame
+	scroller.scroll_vertical = 900; await get_tree().process_frame
+	var row: Button = scroller.find_child("team9", true, false); row.pressed.emit()
+	var e: LineEdit = sheet.find_children("*", "LineEdit", true, false)[0]
+	if at[0] != e.text.length() or e.text == "": push_error("BOLA/NOMES cursor em %d ao abrir o teclado, texto %s" % [at[0], e.text])
+	var before := e.text
+	for i in 3:
+		var k := InputEventKey.new(); k.keycode = KEY_BACKSPACE; k.pressed = true; Input.parse_input_event(k); Input.flush_buffered_events(); await get_tree().process_frame
+	if e.text != before.left(-3): push_error("BOLA/NOMES apagar: %s" % e.text)
+	(sheet.find_child("wipe", true, false) as Button).pressed.emit()
+	if e.text != "" or not e.has_focus(): push_error("BOLA/NOMES limpar")
+	if e.max_length != 28: push_error("BOLA/NOMES limite %d" % e.max_length)
+	e.text = "Time Novo"; e.text_submitted.emit(e.text); await get_tree().process_frame
+	if cup.name_of(9) != "Time Novo" or scroller.scroll_vertical != 900 or row.find_children("*", "Label", true, false)[0].text != "Time Novo": push_error("BOLA/NOMES salvar %s %d" % [cup.name_of(9), scroller.scroll_vertical])
+	get_viewport().gui_focus_changed.disconnect(seen); cup.d.names = kept; cup.save_file(); show_menu(); print("NOMES OK")
 
 ## dados de exemplo só para as imagens de conferência; nada é gravado
 func _shot_ranking() -> void:
@@ -2295,7 +2333,8 @@ func _shots() -> void:
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
 	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
-		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
+		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
+		["longo_grupo", _shot_groups], ["longo_grupos", func(): group_tab = -1; show_groups()], ["longo_grupo_c", func(): group_tab = 2; show_groups()], ["longo_forca", show_skills], ["longo_fim", func(): start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
 		["desafios", func(): deeds.count = {"gols": 7, "angulo": 3, "cavadinha": 1, "barreira": 1, "longe": 1, "vitorias": 5, "efeito": 3}; show_challenges()], ["bolas", func(): gear_tab = "ball"; cfg.d.gear_ball = 2; show_gear()],
 		["chuteiras", func(): gear_tab = "boot"; cfg.d.gear_boot = 4; show_gear()], ["uniformes", func(): gear_tab = "kit"; cfg.d.gear_kit = 2; show_gear()], ["taca", func(): cfg.d.gear_kit = 0; show_champion("Azul FC 4 x 2 Trovão Real")]]:
 		f[1].call()
