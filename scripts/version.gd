@@ -1,5 +1,8 @@
 extends RefCounted
 ## O workflow lê NAME daqui. Troque para lançar versão nova.
-const NAME := "0.10.0"
+const NAME := "0.10.1"
+const DATE := "31/12/2026"      # data desta versão, mostrada em Sobre
+const DEV := "Willian R Rocha"
+const CONTACT := "willian.wrr1@gmail.com"
 const REPO := "willianwrr1-oss/penalty"
-const NOTES := "24 modelos de taça, um novo a cada 4 títulos. Estatísticas do time com sala de troféus. O jogador segura a taça pelas laterais, o goleiro não afunda mais no gramado, e a busca por atualização não esbarra no limite do GitHub."
+const NOTES := "Goleiro com punhos firmes e dedos abertos, no salto e depois da queda. Mãos do batedor mais naturais. Nova tela Sobre o aplicativo, nas Configurações."

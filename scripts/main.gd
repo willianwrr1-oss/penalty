@@ -107,6 +107,7 @@ func _ready() -> void:
 	if test_args.has("--shots") or test_args.has("--selftest"): boot.reset()
 	world.simple_pitch = not boot.has("pitch")
 	Athlete.lite = not boot.has("athletes"); Athlete.hair = boot.has("hair")
+	keeper.firm = 1.0; keeper.fingers = -0.45   # goleiro com punho firme e dedos abertos
 	add_child(world); add_child(keeper); add_child(kicker); add_child(wall); add_child(trophy); add_child(cam); add_child(up); add_child(sfx)
 	var s := SphereMesh.new(); s.radius = 0.11; s.height = 0.22; s.radial_segments = 48; s.rings = 24
 	var bm := ShaderMaterial.new(); bm.shader = load("res://shaders/ball.gdshader")
@@ -238,7 +239,7 @@ func _back() -> void:
 	if sheet: _close_sheet(); return
 	if pause_box: _close_pause(); return
 	match state:
-		"net": show_settings()
+		"net", "about": show_settings()
 		"map": show_freekick()
 		"gear": show_challenges()
 		"champion", "cup_over", "results", "names", "groups", "skills": show_cup()
@@ -548,6 +549,28 @@ func show_settings() -> void:
 	_choice(g, "image", "Gráficos", "quality", ["Leve","Médio","Alto"], [0,1,2])
 	_choice(g, "film", "Quadros por segundo", "fps", ["30","60","120"], [30,60,120])
 	_switch(g, "sound", "Som", "sound"); _switch(g, "vibra", "Vibração", "vibration")
+	g = Kit.group(two, "Aplicativo")
+	Kit.row(g, "about", "info", "Sobre o aplicativo", show_about).add_child(Kit.icon("chev", 44, Color("6f82ad")))
+
+## versão, desenvolvedor, contato e proteção de dados, no mesmo formato dos outros aplicativos do Willian
+func show_about() -> void:
+	var v := _screen("about", "Sobre o aplicativo"); var b := _scroll(v); var one := Kit.stack(36); b.add_child(one); var two := one
+	if wide: two = Kit.stack(36); b.add_child(two)
+	var head := Kit.stack(8); one.add_child(head); head.add_child(Kit.text("Pênalti Pro", 76, YELLOW, "title"))
+	head.add_child(_para("Jogo de cobrança de pênaltis e faltas, com campeonato, desafios e estatísticas."))
+	_facts(Kit.group(one, "Aplicativo"), [["Versão", V.NAME], ["Última atualização", V.DATE], ["Compatibilidade", "Android 9 ou superior"]])
+	_facts(Kit.group(one, "Desenvolvedor"), [["Desenvolvido por", V.DEV], ["Contato", V.CONTACT]])
+	var mail := _button("Enviar e-mail", func(): if OS.shell_open("mailto:%s?subject=%s" % [V.CONTACT, ("Pênalti Pro " + V.NAME).uri_encode()]) != OK: _ask("Nenhum aplicativo de e-mail encontrado. Copiar o endereço?", "Copiar", func(): DisplayServer.clipboard_set(V.CONTACT); _close_pause())); mail.name = "mail"; one.add_child(mail)
+	for p in [["Novidades desta versão", V.NOTES], ["Proteção de dados", "O jogo não coleta nem envia dados pessoais. A internet é usada apenas para procurar e baixar atualizações no GitHub. Campeonatos, nomes de times, estatísticas e configurações ficam somente neste aparelho."]]:
+		var box := Kit.stack(14); two.add_child(box); box.add_child(Kit.text(p[0], 38, Kit.MUTED, "bold")); box.add_child(_para(p[1]))
+	_drag_through(b)
+
+func _para(t: String) -> Label:
+	var l := Kit.text(t, 42, Color("dde5f5")); l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; return l
+func _facts(g: VBoxContainer, lines: Array) -> void:
+	for l in lines:
+		var h := Kit.row(g, "f", "", l[0], func(): pass); h.get_parent().custom_minimum_size.y = 116; (h.get_child(0) as Label).add_theme_font_size_override("font_size", 42)
+		var val := Kit.text(l[1], 42, Color.WHITE, "bold"); val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT; val.size_flags_horizontal = Control.SIZE_EXPAND_FILL; val.size_flags_stretch_ratio = 1.4; h.add_child(Kit.fit(val, 28))
 
 ## modo em que só o jogador bate
 func show_training() -> void:
@@ -1240,6 +1263,7 @@ func _on_resize() -> void:
 			"net": show_net()
 			"ranking": show_ranking()
 			"update": show_update()
+			"about": show_about()
 			"map": show_map()
 			"cup": show_cup()
 			"results": show_results()
@@ -1971,6 +1995,11 @@ func _test_trophies() -> void:
 			if shot.keeper.has("started"): keeper.rest_on_ground()
 			for n in ["wrist.L", "wrist.R", "lowerarm01.L", "lowerarm01.R", "foot.L", "foot.R", "lowerleg01.L", "lowerleg01.R", "head"]: low = minf(low, (keeper.skel.global_transform * keeper.pose[keeper._bone(n)].origin).y)
 		fail.call(low > 0.04, "goleiro no gramado em %s: %.3f" % [g, low])
+		for sd in ["L", "R"]: # punho firme: a mão segue a linha do antebraço, salvo quando o gramado a empurra
+			var w: int = keeper._bone("wrist." + sd); var bent: float = rad_to_deg((keeper.pose[w].origin - keeper.pose[keeper._bone("lowerarm01." + sd)].origin).angle_to(keeper.pose[w].basis * (keeper.FINGERS * Vector3(1 if sd == "L" else -1, 1, 1))))
+			fail.call(bent < 15.0, "punho do goleiro dobrado %.0f graus em %s" % [bent, g])
+		if absf(g.x) > 0.7:
+			var gap: float = keeper.pose[keeper._bone("wrist.L")].origin.distance_to(keeper.pose[keeper._bone("wrist.R")].origin); fail.call(gap > 0.16, "mãos do goleiro juntas: %.2f" % gap)
 	shot = {}
 	# estatísticas
 	cup.d.stats = {}; cup.record([true, true, false, true, true], [true, false, false, true, false], 1, "A", true); cup.record([true, false, false], [true, true, true], -1, "B", false); cup.record([true, true, true], [false, false, false], 1, "C", true)
@@ -2338,6 +2367,11 @@ func _test_navigation() -> void:
 	print("TOQUES OK"); show_settings()
 	_back(); assert(state == "menu" and pause_box == null)
 	show_update(); _back(); assert(state == "menu")
+	show_settings(); show_about(); _back()
+	if state != "settings": push_error("BOLA/SOBRE voltar %s" % state)
+	show_about()
+	if root.find_child("mail", true, false) == null or not V.CONTACT.contains("@") or V.DEV == "": push_error("BOLA/SOBRE dados")
+	show_menu()
 	_back(); assert(pause_box != null); _back(); assert(pause_box == null and state == "menu")
 	start("shootout"); _back(); assert(pause_box != null and state == "aim"); _back(); assert(state == "aim")
 	notification(NOTIFICATION_WM_GO_BACK_REQUEST); assert(pause_box != null)
@@ -2476,7 +2510,7 @@ func _shots() -> void:
 	ball.position = Vector3(0.6, 0.11, 12.0)
 	await _save(dir + "/" + kind + "_jogador.png")
 	ui.visible = true
-	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
+	for f in [["menu", show_menu], ["config", show_settings], ["treino", show_training], ["times", show_teams], ["update", show_update], ["sobre", show_about], ["rede", show_net], ["top10", _shot_ranking], ["fim", _shot_result], ["falta", show_freekick], ["mapa", show_map], ["copa_nova", func(): cup.d.tree = []; show_cup()], ["copa", func(): cup.new_cup(); cup.finish_match(true, 4, 2); show_cup()],
 		["resultados", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_results()], ["nomes", show_names], ["editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()], ["estatisticas", _shot_stats], ["trofeus", _shot_room], ["repetido", _shot_twice], ["longo_menu", _shot_long], ["longo_times", show_teams], ["longo_jogo", func(): start("shootout")], ["longo_nomes", show_names], ["longo_editar", func(): show_names(); (scroller.find_child("team9", true, false) as Button).pressed.emit()],
 		["longo_grupo", _shot_groups], ["longo_grupos", func(): group_tab = -1; show_groups()], ["longo_grupo_c", func(): group_tab = 2; show_groups()], ["longo_forca", show_skills], ["longo_fim", func(): start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["novo", show_new_cup], ["grupo", _shot_groups], ["grupos", func(): group_tab = -1; show_groups()], ["grupo_c", func(): group_tab = 2; show_groups()], ["habilidades", func(): cup.d.grow["0"] = [4, 2, 3]; show_skills()], ["grupo_fim", func(): cup.d.live = {}; cup.new_groups(); start("cup"); me.assign([true,true,false,true,true]); cpu.assign([true,false,true,false,true]); _cup_result(1)], ["continuar", func(): cup.d.live = {"me": [true, true, false], "cpu": [true, false]}; show_cup()], ["quadro0", func(): cup.new_cup(); cup.finish_match(true, 4, 2); cup.finish_match(true, 5, 3); show_cup()], ["quadro", func(): cup.finish_match(true, 4, 3); show_cup()],
 		["desafios", func(): deeds.count = {"gols": 7, "angulo": 3, "cavadinha": 1, "barreira": 1, "longe": 1, "vitorias": 5, "efeito": 3}; show_challenges()], ["bolas", func(): gear_tab = "ball"; cfg.d.gear_ball = 2; show_gear()],

@@ -17,6 +17,9 @@ var fade_t := 0.0
 var from_q: Array[Quaternion] = []
 var from_root := Vector3.ZERO
 var offset := Vector3.ZERO
+var firm := 0.55          # quanto o punho alinha com o antebraço (1 = mão reta); o modelo vem com 30 graus de dobra
+var fingers := 0.0        # dedos: negativo estica, positivo fecha
+var straight := {}        # giro que alinha a mão, por osso do punho
 var queue_name := ""
 var queue_fade := 0.0
 var last_q: Array[Quaternion] = []
@@ -127,7 +130,7 @@ func use_materials() -> void:
 		m.set_shader_parameter("part", data.parts[s]); m.set_shader_parameter("noise", _noise())
 		m.set_shader_parameter("digits", load("res://assets/ui/digits.svg"))
 		m.set_shader_parameter("bones", bones)
-		_paint(s, m); mats.append(m)
+		_paint(s, m); m.set_shader_parameter("grip", fingers); mats.append(m)
 
 func show_hair(on: bool) -> void:
 	var i: int = data.parts.find(5)
@@ -193,9 +196,14 @@ func _apply() -> void:
 
 ## monta a matriz de cada osso (hierarquia x repouso inverso) e envia aos materiais
 func _send_bones() -> void:
+	if straight.is_empty():
+		for sd in ["L", "R"]:
+			var h := _bone("wrist." + sd); var fore: Vector3 = (data.joints[h] - data.joints[_bone("lowerarm01." + sd)]).normalized()
+			straight[h] = Quaternion((FINGERS * Vector3(1 if sd == "L" else -1, 1, 1)).normalized(), fore)
 	for b in last_q.size():
 		var p: int = data.parents[b]; var j: Vector3 = data.joints[b]
 		var local := Transform3D(Basis(last_q[b]), last_root if p < 0 else j - data.joints[p])
+		if straight.has(b): local.basis *= Basis(Quaternion.IDENTITY.slerp(straight[b], firm)) if firm <= 1.0 else Basis(straight[b])
 		pose[b] = local if p < 0 else pose[p] * local
 	_upload()
 
@@ -283,8 +291,8 @@ func hold(center: Vector3, half: float, curl: float) -> void:
 		var a := Basis(FINGERS * m, PALM * m, (FINGERS * m).cross(PALM * m)).orthonormalized(); var to := Basis(f, inward, f.cross(inward))
 		_reach(arm, elbow, hand, c - inward * (half + 0.006) - f * PALM_AT, Vector3(sign_x, -0.2, 0.3))
 		pose[hand].basis = to * a.inverse()
-	_upload()
-	for i in mats.size(): mats[i].set_shader_parameter("grip", curl)
+	_upload(); _set_fingers(curl)
 
-func open_hands() -> void:
-	for x in mats: x.set_shader_parameter("grip", 0.0)
+func open_hands() -> void: _set_fingers(fingers)
+func _set_fingers(v: float) -> void:
+	for x in mats: x.set_shader_parameter("grip", v)

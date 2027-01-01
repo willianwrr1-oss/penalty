@@ -13,7 +13,7 @@ void skin_vertex(vec4 idx, vec4 w, inout vec3 v, inout vec3 n){
 uniform float grip = 0.0;
 void close_hand(vec4 idx, inout vec3 v, inout vec3 n){
  int b=int(idx.x+0.5);
- if(grip<=0.0 || (b!=11 && b!=14)) return;       // punhos esquerdo e direito
+ if(abs(grip)<0.001 || (b!=11 && b!=14)) return;       // punhos esquerdo e direito
  vec3 m=vec3(v.x>0.0?1.0:-1.0,1.0,1.0);
  vec3 f=vec3(0.0288,-0.7109,0.7027)*m, p=vec3(-0.7852,-0.4511,-0.4243)*m, t=vec3(0.6186,-0.5395,-0.5712)*m;
  vec3 d=v-vec3(0.51596,1.11656,0.23282)*m; float a=dot(d,f), h=dot(d,p);
